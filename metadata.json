@@ -1,0 +1,8 @@
+{
+  "name": "Twiggy Genie",
+  "description": "Safe food-ordering platform with MongoDB Atlas, per-user bearer auth, Streamable HTTP MCP server, and Gemini chat agent.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

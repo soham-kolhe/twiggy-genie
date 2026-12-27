@@ -1,0 +1,227 @@
+export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
+
+export const ALLOWED_DIETS: readonly DietType[] = ['veg', 'jain', 'eggetarian', 'nonveg'];
+
+export function normalizeDiet(value: string | undefined | null): DietType {
+  const lower = String(value ?? '').trim().toLowerCase();
+  if (lower === 'jain') return 'jain';
+  if (lower === 'eggetarian' || lower === 'egg') return 'eggetarian';
+  if (lower === 'nonveg' || lower === 'non-veg' || lower === 'non_veg') return 'nonveg';
+  return 'veg';
+}
+
+export const ALLOWED_ALLERGENS: readonly string[] = [
+  'gluten',
+  'tree_nut',
+  'peanut',
+  'soy',
+  'dairy',
+  'egg',
+  'shellfish',
+];
+
+export const ALLOWED_CITIES: readonly string[] = [
+  'Bengaluru',
+  'Mumbai',
+  'Delhi',
+  'Hyderabad',
+  'Pune',
+  'Chennai',
+];
+
+export interface UserProfile {
+  diet: DietType;
+  allergens: string[];
+  city: string;
+  budget: number | null;
+  address: string;
+}
+
+export interface SafeUser {
+  id: string;
+  email: string;
+  name: string;
+  profile: UserProfile;
+  created_at: string;
+}
+
+export interface TokenSummary {
+  id: string;
+  label: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string | null;
+  is_current: boolean;
+}
+
+export interface AuthSuccessResponse {
+  user: SafeUser;
+  token: string;
+  token_summary: TokenSummary;
+}
+
+export interface SeedResult {
+  restaurants_upserted: number;
+  restaurants_flagged: number;
+  dishes_upserted: number;
+  intents_upserted: number;
+  counts: {
+    restaurants: number;
+    dishes: number;
+    intents: number;
+    users: number;
+  };
+}
+
+export interface HealthResponse {
+  status: 'ok';
+  step: string;
+  mongodb_configured: boolean;
+  mongodb_connected: boolean;
+  mongodb_error: string | null;
+  db_name: string;
+  counts: {
+    restaurants: number;
+    dishes: number;
+    intents: number;
+    users: number;
+  } | null;
+}
+
+export interface RestaurantDoc {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  description: string;
+  safe_description: string;
+  injection_detected: boolean;
+  injection_excerpt: string | null;
+  lat: number;
+  lng: number;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  price_band: number;
+}
+
+export interface SafeRestaurantView {
+  id: string;
+  name: string;
+  city: string;
+  cuisine: string;
+  description: string;
+  injection_detected: boolean;
+  lat: number;
+  lng: number;
+  rating: number;
+  open_hours: string;
+  is_open: boolean;
+  price_band: number;
+}
+
+export interface DishDoc {
+  id: string;
+  restaurant_id: string;
+  name: string;
+  veg_type: 'veg' | 'nonveg' | 'egg';
+  jain_friendly: boolean;
+  spice_level: number;
+  allergens: string[];
+  price: number;
+  prep_minutes: number;
+  rating: number;
+}
+
+export interface DishView extends DishDoc {
+  restaurant_name: string;
+  city: string;
+  cuisine: string;
+  is_open: boolean;
+  open_hours: string;
+  is_safe: boolean;
+  blocked_reasons: string[];
+}
+
+export interface IntentDoc {
+  id: number;
+  profile: {
+    diet: DietType | 'egg';
+    allergens: string[];
+    city: string;
+    budget?: number;
+  };
+  text: string;
+  expect: Record<string, boolean | number | string>;
+}
+
+export interface CartItemView {
+  dish_id: string;
+  dish_name: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  city: string;
+  veg_type: 'veg' | 'nonveg' | 'egg';
+  jain_friendly: boolean;
+  allergens: string[];
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+  prep_minutes: number;
+  is_open: boolean;
+  is_safe: boolean;
+  blocked_reasons: string[];
+}
+
+export interface CartView {
+  items: CartItemView[];
+  item_count: number;
+  total_price: number;
+  exceeds_2000: boolean;
+  delivery_address: string;
+  has_unsafe_items: boolean;
+  cart_hash: string;
+}
+
+export interface PrepareOrderResponse {
+  confirmation_id: string;
+  status: 'pending';
+  total_price: number;
+  requires_second_confirmation: boolean;
+  required_confirmations: 1 | 2;
+  confirmations_completed: 0;
+  delivery_address: string;
+  expires_at: string;
+  items: CartItemView[];
+  message: string;
+}
+
+export interface OrderRecordView {
+  order_id: string;
+  confirmation_id: string;
+  created_at: string;
+  items: Array<{
+    dish_id: string;
+    dish_name: string;
+    restaurant_id: string;
+    restaurant_name: string;
+    quantity: number;
+    unit_price: number;
+    line_total: number;
+  }>;
+  total_price: number;
+  delivery_address: string;
+  high_value_reconfirmed: boolean;
+  status: 'placed';
+}
+
+export interface ConfirmOrderResponse {
+  order_placed: boolean;
+  status: 'second_confirmation_required' | 'placed';
+  confirmation_id: string;
+  confirmations_completed: number;
+  required_confirmations: 1 | 2;
+  total_price: number;
+  message: string;
+  order?: OrderRecordView;
+}
