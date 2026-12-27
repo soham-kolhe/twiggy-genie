@@ -83,6 +83,7 @@ export function createCommerceRouter(): express.Router {
         max_eta_minutes: parseOptionalNumber(req.query.max_eta_minutes),
         open_only: req.query.open_only === 'true',
         limit: parseOptionalNumber(req.query.limit),
+        user_location: req.authUser?.profile,
       });
       res.json(result);
     } catch (err) {

@@ -1,6 +1,8 @@
 import { MongoClient } from 'mongodb';
 import type { Collection, Db } from 'mongodb';
 import type {
+  AgentMessageView,
+  AgentPendingPreview,
   DishDoc,
   IntentDoc,
   OrderStatus,
@@ -88,6 +90,20 @@ export interface OrderDoc {
   created_at: Date;
 }
 
+export interface AgentSessionDoc {
+  session_id: string;
+  user_id: string;
+  title: string;
+  turn_index: number;
+  messages: AgentMessageView[];
+  pending_preview: AgentPendingPreview | null;
+  session_budget?: number | null;
+  // Saved conversation transcript for stateless step replay
+  model_history: unknown[];
+  created_at: Date;
+  updated_at: Date;
+}
+
 export interface Collections {
   restaurants: Collection<RestaurantDoc>;
   dishes: Collection<DishDoc>;
@@ -97,6 +113,7 @@ export interface Collections {
   carts: Collection<CartDoc>;
   confirmations: Collection<ConfirmationDoc>;
   orders: Collection<OrderDoc>;
+  agent_sessions: Collection<AgentSessionDoc>;
 }
 
 const DEFAULT_DB_NAME = 'twiggy_genie';
@@ -143,6 +160,8 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection<ConfirmationDoc>('confirmations').createIndex({ user_id: 1, status: 1 }),
     db.collection<OrderDoc>('orders').createIndex({ order_id: 1 }, { unique: true }),
     db.collection<OrderDoc>('orders').createIndex({ user_id: 1, created_at: -1 }),
+    db.collection<AgentSessionDoc>('agent_sessions').createIndex({ session_id: 1 }, { unique: true }),
+    db.collection<AgentSessionDoc>('agent_sessions').createIndex({ user_id: 1, updated_at: -1 }),
   ]);
 }
 
@@ -198,6 +217,7 @@ export async function getCollections(): Promise<Collections> {
     carts: db.collection<CartDoc>('carts'),
     confirmations: db.collection<ConfirmationDoc>('confirmations'),
     orders: db.collection<OrderDoc>('orders'),
+    agent_sessions: db.collection<AgentSessionDoc>('agent_sessions'),
   };
 }
 

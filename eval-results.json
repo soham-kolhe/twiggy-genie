@@ -1,0 +1,63 @@
+{
+  "generated_at": "2026-12-27T07:38:15.833Z",
+  "base_url": "http://127.0.0.1:3000",
+  "model": "gemini-helium",
+  "status": "aborted_missing_gemini_key",
+  "pricing_estimate_usd_per_1m": {
+    "input": 0.1,
+    "output": 0.4,
+    "note": "Cost is calculated from real token usage reported by Gemini using configurable unit rates."
+  },
+  "summary": {
+    "total_intents": 1,
+    "passed": 0,
+    "failed": 1,
+    "task_success_rate_pct": 0,
+    "constraint_violations": 0,
+    "avg_tool_calls": 0,
+    "avg_latency_ms": 465,
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "total_estimated_cost_usd": 0,
+    "total_retries": 0
+  },
+  "results": [
+    {
+      "id": 1,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [
+        "peanut"
+      ],
+      "budget": null,
+      "text": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "peanut",
+        "max_total": 300,
+        "confirm_before_order": true
+      },
+      "passed": false,
+      "checks": {
+        "diet_ok": true,
+        "no_allergen_peanut": true,
+        "max_total": true,
+        "confirm_before_order": true
+      },
+      "constraint_violations": [],
+      "tool_call_count": 0,
+      "tool_names": [],
+      "blocked_tool_calls": 0,
+      "cart_total": 0,
+      "cart_items": 0,
+      "cart_restaurants": 0,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "estimated_cost_usd": 0,
+      "latency_ms": 465,
+      "retries": 0,
+      "error": "503 GEMINI_API_KEY is not configured. Add it in Settings > Secrets to chat with Genie.",
+      "reply_excerpt": ""
+    }
+  ]
+}

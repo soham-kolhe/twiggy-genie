@@ -35,6 +35,8 @@ export interface UserProfile {
   city: string;
   budget: number | null;
   address: string;
+  lat: number | null;
+  lng: number | null;
 }
 
 export interface SafeUser {
@@ -218,6 +220,9 @@ export interface PrepareOrderResponse {
   delivery_address: string;
   expires_at: string;
   expires_in_seconds: number;
+  budget: number | null;
+  over_budget: boolean;
+  budget_warning: string | null;
   items: CartItemView[];
   message: string;
 }
@@ -255,3 +260,57 @@ export interface ConfirmOrderResponse {
   message: string;
   order?: OrderRecordView;
 }
+
+export interface AgentToolCallRecord {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  is_error: boolean;
+  blocked: boolean;
+  summary: string;
+  result: unknown;
+}
+
+export interface AgentPendingPreview {
+  confirmation_id: string;
+  total_price: number;
+  requires_second_confirmation: boolean;
+  required_confirmations: 1 | 2;
+  confirmations_completed: number;
+  estimated_eta_minutes: number;
+  delivery_address: string;
+  expires_at: string;
+  preview_turn_index: number;
+  user_confirmed_once: boolean;
+  first_yes_turn_index: number | null;
+  budget: number | null;
+  over_budget: boolean;
+  budget_warning: string | null;
+  items: CartItemView[];
+}
+
+export interface AgentMessageView {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  tool_calls: AgentToolCallRecord[];
+  created_at: string;
+}
+
+export interface AgentSessionSummary {
+  session_id: string;
+  title: string;
+  message_count: number;
+  has_pending_preview: boolean;
+  updated_at: string;
+}
+
+export interface AgentSessionDetail {
+  session_id: string;
+  title: string;
+  messages: AgentMessageView[];
+  pending_preview: AgentPendingPreview | null;
+  session_budget: number | null;
+  updated_at: string;
+}
+

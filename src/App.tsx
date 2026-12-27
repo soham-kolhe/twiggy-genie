@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import CommercePanel from './CommercePanel.tsx';
+import GenieChatPanel from './GenieChatPanel.tsx';
 import McpPanel from './McpPanel.tsx';
 import {
   ALLOWED_ALLERGENS,
@@ -29,14 +30,14 @@ import type {
 const BUILD_STEPS = [
   { id: 1, label: 'Auth + Seed', status: 'Done' },
   { id: 2, label: 'Commerce API', status: 'Done' },
-  { id: 3, label: 'MCP (/mcp)', status: 'Ready to test' },
-  { id: 4, label: 'Agent + UI', status: 'Next' },
-  { id: 5, label: 'Eval Script', status: 'Pending' },
+  { id: 3, label: 'MCP (/mcp)', status: 'Done' },
+  { id: 4, label: 'Agent + UI', status: 'Ready to test' },
+  { id: 5, label: 'Eval Script', status: 'Next' },
   { id: 6, label: 'Docs', status: 'Pending' },
 ] as const;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'mcp' | 'commerce' | 'auth'>('mcp');
+  const [activeTab, setActiveTab] = useState<'chat' | 'mcp' | 'commerce' | 'auth'>('chat');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -61,6 +62,8 @@ export default function App() {
   const [city, setCity] = useState<string>('Bengaluru');
   const [budget, setBudget] = useState<string>('');
   const [address, setAddress] = useState<string>('');
+  const [lat, setLat] = useState<string>('');
+  const [lng, setLng] = useState<string>('');
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileMessage, setProfileMessage] = useState<string | null>(null);
 
@@ -77,6 +80,8 @@ export default function App() {
     setCity(nextUser.profile.city);
     setBudget(nextUser.profile.budget !== null ? String(nextUser.profile.budget) : '');
     setAddress(nextUser.profile.address);
+    setLat(nextUser.profile.lat !== null && nextUser.profile.lat !== undefined ? String(nextUser.profile.lat) : '');
+    setLng(nextUser.profile.lng !== null && nextUser.profile.lng !== undefined ? String(nextUser.profile.lng) : '');
   }, []);
 
   const loadHealth = useCallback(async () => {
@@ -190,6 +195,15 @@ export default function App() {
         throw new Error('Budget must be blank or at least ₹50.');
       }
 
+      const parsedLat = lat.trim() === '' ? null : Number(lat.trim());
+      const parsedLng = lng.trim() === '' ? null : Number(lng.trim());
+      if (parsedLat !== null && (Number.isNaN(parsedLat) || parsedLat < -90 || parsedLat > 90)) {
+        throw new Error('Latitude must be blank or between -90 and 90.');
+      }
+      if (parsedLng !== null && (Number.isNaN(parsedLng) || parsedLng < -180 || parsedLng > 180)) {
+        throw new Error('Longitude must be blank or between -180 and 180.');
+      }
+
       const res = await fetch('/api/auth/profile', {
         method: 'PATCH',
         headers: {
@@ -202,6 +216,8 @@ export default function App() {
           city,
           budget: parsedBudget,
           address: address.trim(),
+          lat: parsedLat,
+          lng: parsedLng,
         }),
       });
       const data = (await res.json()) as { user?: SafeUser; error?: string };
@@ -305,6 +321,17 @@ export default function App() {
           <nav className="flex items-center gap-6 text-sm">
             <button
               type="button"
+              onClick={() => setActiveTab('chat')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'chat'
+                  ? 'font-medium text-slate-900 underline underline-offset-8 decoration-orange-700 decoration-2'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Genie Chat
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('mcp')}
               className={`transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'mcp'
@@ -363,12 +390,12 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-6 py-10 space-y-10">
         <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
-            <p className="text-sm font-medium text-orange-700">Step 3 of 6</p>
+            <p className="text-sm font-medium text-orange-700">Step 4 of 6</p>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-900 text-balance">
-              Remote MCP server at /mcp
+              Genie chat agent & live cart
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-              Official MCP SDK over Streamable HTTP with per-user bearer auth, exposing the 8 typed ordering tools alongside ETA filters, 5-minute confirmation expiry, order lifecycle simulation, cancellation, and POST /api/eval/token.
+              Streaming Gemini agent calling the exact same 8 MCP tools with visible tool calls, address-based ETA from profile coordinates, strict server-side yes gating on place_order, and prompt-injection defense.
             </p>
           </div>
           <button
@@ -386,17 +413,17 @@ export default function App() {
           {BUILD_STEPS.map((s) => (
             <div
               key={s.id}
-              className={`px-4 py-3 ${s.id <= 3 ? 'bg-white' : 'bg-slate-50/90'}`}
+              className={`px-4 py-3 ${s.id <= 4 ? 'bg-white' : 'bg-slate-50/90'}`}
             >
               <div className="font-mono text-xs tabular-nums text-slate-500">0{s.id}</div>
-              <div className={`mt-1 text-sm font-medium ${s.id <= 3 ? 'text-slate-900' : 'text-slate-500'}`}>
+              <div className={`mt-1 text-sm font-medium ${s.id <= 4 ? 'text-slate-900' : 'text-slate-500'}`}>
                 {s.label}
               </div>
               <div
                 className={`mt-0.5 text-xs ${
-                  s.id === 3
+                  s.id === 4
                     ? 'text-orange-700 font-medium'
-                    : s.id < 3
+                    : s.id < 4
                     ? 'text-emerald-700 font-medium'
                     : 'text-slate-400'
                 }`}
@@ -406,6 +433,10 @@ export default function App() {
             </div>
           ))}
         </section>
+
+        {user && token && activeTab === 'chat' && (
+          <GenieChatPanel token={token} user={user} />
+        )}
 
         {user && token && activeTab === 'mcp' && (
           <McpPanel token={token} />
@@ -721,6 +752,41 @@ export default function App() {
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
                       className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-orange-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="lat" className="block text-sm font-medium text-slate-700">
+                      Delivery latitude
+                    </label>
+                    <input
+                      id="lat"
+                      type="number"
+                      step="any"
+                      min={-90}
+                      max={90}
+                      value={lat}
+                      onChange={(e) => setLat(e.target.value)}
+                      placeholder="Optional (falls back to city center)"
+                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-orange-700"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="lng" className="block text-sm font-medium text-slate-700">
+                      Delivery longitude
+                    </label>
+                    <input
+                      id="lng"
+                      type="number"
+                      step="any"
+                      min={-180}
+                      max={180}
+                      value={lng}
+                      onChange={(e) => setLng(e.target.value)}
+                      placeholder="Optional (falls back to city center)"
+                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-orange-700"
                     />
                   </div>
                 </div>

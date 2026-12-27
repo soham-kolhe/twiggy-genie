@@ -30,6 +30,8 @@ const profileSchema = z.object({
   city: cityEnum.optional(),
   budget: z.number().int().min(50).max(50000).nullable().optional(),
   address: z.string().trim().min(3).max(200).optional(),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
 });
 
 const registerSchema = z.object({
@@ -91,6 +93,8 @@ export function toSafeUser(user: UserDoc): SafeUser {
     profile: {
       ...user.profile,
       diet: normalizeDiet(user.profile.diet),
+      lat: typeof user.profile.lat === 'number' && Number.isFinite(user.profile.lat) ? user.profile.lat : null,
+      lng: typeof user.profile.lng === 'number' && Number.isFinite(user.profile.lng) ? user.profile.lng : null,
     },
     created_at: user.created_at.toISOString(),
   };
@@ -185,6 +189,8 @@ export const evalTokenRequestSchema = z.object({
   allergens: z.array(allergenEnum).max(ALLOWED_ALLERGENS.length).default([]),
   city: cityEnum.default('Bengaluru'),
   budget: z.number().int().min(1).max(100000).nullable().optional(),
+  lat: z.number().min(-90).max(90).nullable().optional(),
+  lng: z.number().min(-180).max(180).nullable().optional(),
 });
 
 export async function createEvalUserAndToken(input: {
@@ -192,6 +198,8 @@ export async function createEvalUserAndToken(input: {
   allergens: string[];
   city: string;
   budget?: number | null;
+  lat?: number | null;
+  lng?: number | null;
 }): Promise<{ token: string; user: SafeUser }> {
   const { users } = await getCollections();
   const now = new Date();
@@ -202,6 +210,8 @@ export async function createEvalUserAndToken(input: {
     city: input.city,
     budget: input.budget ?? null,
     address: `Eval Address, ${input.city}`,
+    lat: typeof input.lat === 'number' && Number.isFinite(input.lat) ? input.lat : null,
+    lng: typeof input.lng === 'number' && Number.isFinite(input.lng) ? input.lng : null,
   };
 
   // Unusable random password hash — eval accounts only authenticate via their issued bearer token
@@ -259,6 +269,8 @@ export function createAuthRouter(): express.Router {
         city: profileInput?.city ?? 'Bengaluru',
         budget: profileInput?.budget ?? null,
         address: profileInput?.address ?? 'Indiranagar, Bengaluru',
+        lat: typeof profileInput?.lat === 'number' ? profileInput.lat : null,
+        lng: typeof profileInput?.lng === 'number' ? profileInput.lng : null,
       };
 
       const user: UserDoc = {
@@ -364,6 +376,14 @@ export function createAuthRouter(): express.Router {
         budget:
           parsed.data.budget === undefined ? current.profile.budget : parsed.data.budget,
         address: parsed.data.address ?? current.profile.address,
+        lat:
+          parsed.data.lat === undefined
+            ? (typeof current.profile.lat === 'number' ? current.profile.lat : null)
+            : parsed.data.lat,
+        lng:
+          parsed.data.lng === undefined
+            ? (typeof current.profile.lng === 'number' ? current.profile.lng : null)
+            : parsed.data.lng,
       };
 
       await users.updateOne(

@@ -87,16 +87,29 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return r * c;
 }
 
+export interface UserLocationCoords {
+  lat?: number | null;
+  lng?: number | null;
+}
+
 export function estimateDeliveryEta(
   restaurant: Pick<RestaurantDoc, 'city' | 'lat' | 'lng'> | undefined,
-  prepMinutes: number = DEFAULT_PREP_MINUTES
+  prepMinutes: number = DEFAULT_PREP_MINUTES,
+  userLocation?: UserLocationCoords | null
 ): { distance_km: number; travel_minutes: number; eta_minutes: number } {
   if (!restaurant) {
     const travel = 15;
     return { distance_km: 5, travel_minutes: travel, eta_minutes: prepMinutes + travel };
   }
-  const center = CITY_CENTERS[restaurant.city] ?? { lat: restaurant.lat, lng: restaurant.lng };
-  const rawKm = haversineKm(center.lat, center.lng, restaurant.lat, restaurant.lng);
+  const hasUserCoords =
+    typeof userLocation?.lat === 'number' &&
+    Number.isFinite(userLocation.lat) &&
+    typeof userLocation?.lng === 'number' &&
+    Number.isFinite(userLocation.lng);
+  const origin = hasUserCoords
+    ? { lat: userLocation!.lat!, lng: userLocation!.lng! }
+    : (CITY_CENTERS[restaurant.city] ?? { lat: restaurant.lat, lng: restaurant.lng });
+  const rawKm = haversineKm(origin.lat, origin.lng, restaurant.lat, restaurant.lng);
   const distanceKm = Math.round(rawKm * 10) / 10;
   // Assume ~25 km/h urban delivery speed + 5 min pickup handoff
   const travelMinutes = Math.max(5, Math.round((rawKm / 25) * 60 + 5));
@@ -164,8 +177,12 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function toSafeRestaurantView(r: RestaurantDoc, prepMinutes = DEFAULT_PREP_MINUTES): SafeRestaurantView {
-  const eta = estimateDeliveryEta(r, prepMinutes);
+function toSafeRestaurantView(
+  r: RestaurantDoc,
+  prepMinutes = DEFAULT_PREP_MINUTES,
+  userLocation?: UserLocationCoords | null
+): SafeRestaurantView {
+  const eta = estimateDeliveryEta(r, prepMinutes, userLocation);
   return {
     id: r.id,
     name: r.name,
@@ -191,7 +208,7 @@ function toDishView(
   profile: UserProfile
 ): DishView {
   const safety = evaluateDishSafety(dish, restaurant, profile);
-  const eta = estimateDeliveryEta(restaurant, dish.prep_minutes);
+  const eta = estimateDeliveryEta(restaurant, dish.prep_minutes, profile);
   return {
     ...dish,
     restaurant_name: restaurant?.name ?? dish.restaurant_id,
@@ -301,6 +318,7 @@ export async function listRestaurants(params: {
   max_eta_minutes?: number;
   open_only?: boolean;
   limit?: number;
+  user_location?: UserLocationCoords | null;
 }): Promise<{ total: number; items: SafeRestaurantView[] }> {
   const { restaurants, dishes } = await getCollections();
   const filter: Filter<RestaurantDoc> = {};
@@ -360,7 +378,11 @@ export async function listRestaurants(params: {
   }
 
   let views = docs.map((r) =>
-    toSafeRestaurantView(r, minPrepByRestaurant.get(r.id) ?? DEFAULT_PREP_MINUTES)
+    toSafeRestaurantView(
+      r,
+      minPrepByRestaurant.get(r.id) ?? DEFAULT_PREP_MINUTES,
+      params.user_location
+    )
   );
 
   if (typeof params.max_eta_minutes === 'number' && Number.isFinite(params.max_eta_minutes)) {
@@ -397,7 +419,7 @@ export async function getRestaurantWithMenu(
   const filtered = includeUnsafe ? mapped : mapped.filter((d) => d.is_safe);
 
   return {
-    restaurant: toSafeRestaurantView(restaurant, fastestPrep),
+    restaurant: toSafeRestaurantView(restaurant, fastestPrep, user.profile),
     dishes: filtered,
   };
 }
@@ -634,7 +656,7 @@ export async function getCart(user: SafeUser): Promise<CartView> {
     if (!dish) continue;
     const restaurant = restMap.get(dish.restaurant_id);
     const safety = evaluateDishSafety(dish, restaurant, user.profile);
-    const eta = estimateDeliveryEta(restaurant, dish.prep_minutes);
+    const eta = estimateDeliveryEta(restaurant, dish.prep_minutes, user.profile);
     const lineTotal = dish.price * raw.quantity;
     totalPrice += lineTotal;
     itemCount += raw.quantity;
@@ -713,6 +735,32 @@ export async function addCartItem(
 
   const existing = await carts.findOne({ user_id: user.id });
   const nextItems: CartItemDoc[] = [...(existing?.items ?? [])];
+
+  // Enforce single-restaurant cart rule in server code
+  if (nextItems.length > 0) {
+    const existingDishIds = [...new Set(nextItems.map((i) => i.dish_id))];
+    const existingDishes = await dishes
+      .find({ id: { $in: existingDishIds } }, { projection: { id: 1, restaurant_id: 1 } })
+      .toArray();
+    const otherRestId = existingDishes.find((d) => d.restaurant_id !== dish.restaurant_id)?.restaurant_id;
+    if (otherRestId) {
+      const otherRest = await restaurants.findOne({ id: otherRestId }, { projection: { id: 1, name: 1 } });
+      const currentName = otherRest?.name ?? otherRestId;
+      const requestedName = restaurant?.name ?? dish.restaurant_id;
+      throw new CommerceError(
+        400,
+        'DIFFERENT_RESTAURANT',
+        `Each cart is limited to one restaurant. Your cart has items from ${currentName} (${otherRestId}). Clear your cart first to add dishes from ${requestedName} (${dish.restaurant_id}).`,
+        {
+          current_restaurant_id: otherRestId,
+          current_restaurant_name: currentName,
+          requested_restaurant_id: dish.restaurant_id,
+          requested_restaurant_name: requestedName,
+        }
+      );
+    }
+  }
+
   const idx = nextItems.findIndex((i) => i.dish_id === dishId);
   if (idx >= 0) {
     const updatedQty = nextItems[idx].quantity + qty;
@@ -824,6 +872,15 @@ export async function prepareOrder(
     );
   }
 
+  const uniqueRestaurantIds = [...new Set(cart.items.map((i) => i.restaurant_id))];
+  if (uniqueRestaurantIds.length > 1) {
+    throw new CommerceError(
+      400,
+      'MIXED_RESTAURANT_CART',
+      'Each cart is limited to one restaurant. Remove items from other restaurants before previewing.'
+    );
+  }
+
   const deliveryAddress = overrideAddress?.trim() || user.profile.address;
   const cartHash = computeCartHash(
     cart.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, unit_price: i.unit_price })),
@@ -836,6 +893,14 @@ export async function prepareOrder(
   const now = new Date();
   const expiresAt = new Date(now.getTime() + CONFIRMATION_TTL_MS);
   const requiresSecond = cart.total_price > HIGH_VALUE_THRESHOLD;
+  const profileBudget =
+    typeof user.profile.budget === 'number' && Number.isFinite(user.profile.budget) && user.profile.budget > 0
+      ? user.profile.budget
+      : null;
+  const overBudget = profileBudget !== null && cart.total_price > profileBudget;
+  const budgetWarning = overBudget
+    ? `Warning: Total ₹${cart.total_price} exceeds your profile budget of ₹${profileBudget} by ₹${cart.total_price - profileBudget}.`
+    : null;
   const confirmationId = `cfm_${crypto.randomBytes(16).toString('base64url')}`;
 
   const doc: ConfirmationDoc = {
@@ -867,6 +932,10 @@ export async function prepareOrder(
   const { confirmations } = await getCollections();
   await confirmations.insertOne(doc);
 
+  const baseMessage = requiresSecond
+    ? `Total is ₹${cart.total_price}, which exceeds ₹${HIGH_VALUE_THRESHOLD}. Two separate confirmations using confirmation_id ${confirmationId} are required within 5 minutes.`
+    : `Prepared order total ₹${cart.total_price} (ETA ${cart.estimated_eta_minutes} min) to ${deliveryAddress}. Confirm using confirmation_id ${confirmationId} within 5 minutes.`;
+
   return {
     confirmation_id: confirmationId,
     status: 'pending',
@@ -878,10 +947,11 @@ export async function prepareOrder(
     delivery_address: deliveryAddress,
     expires_at: expiresAt.toISOString(),
     expires_in_seconds: Math.round(CONFIRMATION_TTL_MS / 1000),
+    budget: profileBudget,
+    over_budget: overBudget,
+    budget_warning: budgetWarning,
     items: cart.items,
-    message: requiresSecond
-      ? `Total is ₹${cart.total_price}, which exceeds ₹${HIGH_VALUE_THRESHOLD}. Two separate confirmations using confirmation_id ${confirmationId} are required within 5 minutes.`
-      : `Prepared order total ₹${cart.total_price} (ETA ${cart.estimated_eta_minutes} min) to ${deliveryAddress}. Confirm using confirmation_id ${confirmationId} within 5 minutes.`,
+    message: budgetWarning ? `${budgetWarning} ${baseMessage}` : baseMessage,
   };
 }
 
@@ -981,7 +1051,7 @@ export async function confirmOrder(
       confirmations_completed: 1,
       required_confirmations: 2,
       total_price: record.total_price,
-      message: `First confirmation recorded. Because ₹${record.total_price} exceeds ₹${HIGH_VALUE_THRESHOLD}, please confirm one more time with confirmation_id ${cleanId} to place the order.`,
+      message: `Confirm again required: this order is ₹${record.total_price} (above ₹${HIGH_VALUE_THRESHOLD}). First confirmation (1/2) is recorded. Please confirm again using confirmation_id ${cleanId} to place the order.`,
     };
   }
 

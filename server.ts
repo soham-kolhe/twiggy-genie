@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from './server/auth.ts';
 import type { AuthenticatedRequest } from './server/auth.ts';
+import { createAgentRouter } from './server/agent.ts';
 import { createCommerceRouter } from './server/commerceRoutes.ts';
 import {
   connectMongo,
@@ -42,7 +43,7 @@ app.get('/api/health', async (_req, res) => {
   const counts = await getCollectionCounts().catch(() => null);
   const payload: HealthResponse = {
     status: 'ok',
-    step: '3/6 MCP server',
+    step: '4/6 Genie chat agent',
     mongodb_configured: isMongoConfigured(),
     mongodb_connected: isMongoConnected(),
     mongodb_error: getLastMongoError(),
@@ -72,6 +73,7 @@ app.post('/api/eval/token', async (req, res) => {
 
 app.use('/api/auth', createAuthRouter());
 app.use('/api/commerce', createCommerceRouter());
+app.use('/api/agent', createAgentRouter());
 
 app.all('/mcp', (req, res) => {
   void handleMcpRequest(req, res);

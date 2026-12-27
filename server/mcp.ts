@@ -207,6 +207,7 @@ export function createUserMcpServer(user: SafeUser): McpServer {
           max_eta_minutes: args.max_eta_minutes,
           open_only: args.open_only ?? true,
           limit: args.limit ?? 20,
+          user_location: user.profile,
         });
         return okResult(result);
       } catch (err) {
@@ -285,7 +286,7 @@ export function createUserMcpServer(user: SafeUser): McpServer {
     {
       title: 'Preview Order',
       description:
-        'Validate cart and issue a single-use confirmation_id (expires in 5 minutes). Does NOT place the order. Totals above ₹2,000 require two place_order calls.',
+        'Validate cart and issue a single-use confirmation_id (expires in 5 minutes). Flags over_budget with a warning if the total exceeds the user profile budget. Does NOT place the order. Totals above ₹2,000 require two place_order calls.',
       inputSchema: {
         delivery_address: z.string().min(3).max(200).optional(),
       },
@@ -300,6 +301,9 @@ export function createUserMcpServer(user: SafeUser): McpServer {
         delivery_address: z.string(),
         expires_at: z.string(),
         expires_in_seconds: z.number(),
+        budget: z.number().nullable(),
+        over_budget: z.boolean(),
+        budget_warning: z.string().nullable(),
         items: z.array(cartItemSchema),
         message: z.string(),
       },
