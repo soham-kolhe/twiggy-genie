@@ -24,9 +24,23 @@ interface CommercePanelProps {
   user: SafeUser;
 }
 
+const CUISINES = [
+  'South Indian',
+  'North Indian',
+  'Chinese',
+  'Biryani',
+  'Street Food',
+  'Healthy',
+  'Desserts',
+  'Seafood',
+] as const;
+
 export default function CommercePanel({ token, user }: CommercePanelProps) {
   const [query, setQuery] = useState('');
   const [cityFilter, setCityFilter] = useState(user.profile.city);
+  const [cuisineFilter, setCuisineFilter] = useState('all');
+  const [minRating, setMinRating] = useState('');
+  const [maxEta, setMaxEta] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [safeOnly, setSafeOnly] = useState(true);
   const [dishes, setDishes] = useState<DishView[]>([]);
@@ -52,17 +66,23 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
   };
 
   const fetchDishes = useCallback(
-    async (opts?: { q?: string; city?: string; price?: string; safe?: boolean }) => {
+    async (opts?: { q?: string; city?: string; cuisine?: string; rating?: string; eta?: string; price?: string; safe?: boolean }) => {
       setLoadingDishes(true);
       try {
         const params = new URLSearchParams();
         const qVal = opts?.q ?? query;
         const cVal = opts?.city ?? cityFilter;
+        const cuVal = opts?.cuisine ?? cuisineFilter;
+        const rVal = opts?.rating ?? minRating;
+        const eVal = opts?.eta ?? maxEta;
         const pVal = opts?.price ?? maxPrice;
         const sVal = opts?.safe ?? safeOnly;
 
         if (qVal.trim()) params.set('q', qVal.trim());
         if (cVal && cVal !== 'all') params.set('city', cVal);
+        if (cuVal && cuVal !== 'all') params.set('cuisine', cuVal);
+        if (rVal.trim()) params.set('min_rating', rVal.trim());
+        if (eVal.trim()) params.set('max_eta_minutes', eVal.trim());
         if (pVal.trim()) params.set('max_price', pVal.trim());
         params.set('safe_only', String(sVal));
         params.set('page_size', '18');
@@ -86,7 +106,7 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
         setLoadingDishes(false);
       }
     },
-    [token, query, cityFilter, maxPrice, safeOnly]
+    [token, query, cityFilter, cuisineFilter, minRating, maxEta, maxPrice, safeOnly]
   );
 
   const fetchCartAndOrders = useCallback(async () => {
@@ -102,6 +122,47 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
       setOrders(ordData.items ?? []);
     }
   }, [token]);
+
+  const handleAdvanceOrder = async (orderId: string) => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/commerce/orders/${encodeURIComponent(orderId)}/advance`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      const data = (await res.json()) as { order?: OrderRecordView; error?: string };
+      if (!res.ok || !data.order) {
+        setErrorBanner({ message: data.error ?? 'Could not advance order.' });
+        return;
+      }
+      setStatusMessage(`Order ${orderId} is now ${data.order.status}.`);
+      await fetchCartAndOrders();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/commerce/orders/${encodeURIComponent(orderId)}/cancel`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ reason: 'Cancelled from UI' }),
+      });
+      const data = (await res.json()) as { order?: OrderRecordView; error?: string };
+      if (!res.ok || !data.order) {
+        setErrorBanner({ message: data.error ?? 'Could not cancel order.' });
+        return;
+      }
+      setStatusMessage(`Order ${orderId} cancelled.`);
+      await fetchCartAndOrders();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     setCityFilter(user.profile.city);
@@ -277,14 +338,14 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
           </span>
         </div>
 
-        <form onSubmit={handleSearch} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
-          <div className="relative sm:col-span-4">
+        <form onSubmit={handleSearch} className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-12">
+          <div className="relative col-span-2 sm:col-span-3">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search dish (e.g. biryani, prawn, egg)"
+              placeholder="Search dish"
               className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none focus:border-orange-700"
             />
           </div>
@@ -294,10 +355,25 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
               setCityFilter(e.target.value);
               void fetchDishes({ city: e.target.value });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 sm:col-span-2"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 sm:col-span-2"
           >
             <option value="all">All cities</option>
             {ALLOWED_CITIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <select
+            value={cuisineFilter}
+            onChange={(e) => {
+              setCuisineFilter(e.target.value);
+              void fetchDishes({ cuisine: e.target.value });
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm text-slate-900 sm:col-span-2"
+          >
+            <option value="all">All cuisines</option>
+            {CUISINES.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
@@ -309,7 +385,26 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
             value={maxPrice}
             onChange={(e) => setMaxPrice(e.target.value)}
             placeholder="Max ₹"
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 sm:col-span-2"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-sm tabular-nums text-slate-900 sm:col-span-1"
+          />
+          <input
+            type="number"
+            min={0}
+            max={5}
+            step={0.1}
+            value={minRating}
+            onChange={(e) => setMinRating(e.target.value)}
+            placeholder="Min ★"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-sm tabular-nums text-slate-900 sm:col-span-1"
+          />
+          <input
+            type="number"
+            min={10}
+            value={maxEta}
+            onChange={(e) => setMaxEta(e.target.value)}
+            placeholder="Max ETA"
+            title="Maximum delivery ETA in minutes (prep + distance travel)"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-sm tabular-nums text-slate-900 sm:col-span-1"
           />
           <button
             type="button"
@@ -318,20 +413,20 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
               setSafeOnly(next);
               void fetchDishes({ safe: next });
             }}
-            className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap sm:col-span-2 ${
+            className={`rounded-lg border px-2 py-2 text-xs font-medium transition-colors whitespace-nowrap sm:col-span-1 ${
               safeOnly
                 ? 'border-slate-300 bg-slate-100 text-slate-800'
                 : 'border-amber-300 bg-amber-50 text-amber-900'
             }`}
           >
-            {safeOnly ? 'Safe only' : 'Showing blocked'}
+            {safeOnly ? 'Safe' : 'All'}
           </button>
           <button
             type="submit"
             disabled={loadingDishes}
-            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap sm:col-span-2"
+            className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap sm:col-span-1"
           >
-            {loadingDishes ? 'Searching...' : 'Search'}
+            Go
           </button>
         </form>
       </div>
@@ -404,7 +499,7 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
                       <td className="px-4 py-3">
                         <div className="font-medium text-slate-900">{dish.name}</div>
                         <div className="text-xs text-slate-500">
-                          {dish.restaurant_name} · {dish.city} · {dish.prep_minutes}m · spice {dish.spice_level}
+                          {dish.id} · {dish.restaurant_name} ({dish.restaurant_id}) · {dish.cuisine} · {dish.rating.toFixed(1)}★ · ETA {dish.eta_minutes}m ({dish.prep_minutes}m prep + {dish.distance_km}km)
                           {dish.allergens.length > 0 ? ` · ${dish.allergens.join(', ')}` : ''}
                         </div>
                         {!dish.is_safe && (
@@ -597,30 +692,70 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
-            <h3 className="text-base font-semibold text-slate-900">Order history</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">Order lifecycle</h3>
+              <button
+                type="button"
+                onClick={() => void fetchCartAndOrders()}
+                className="text-xs font-medium text-slate-600 hover:text-slate-900"
+              >
+                Refresh
+              </button>
+            </div>
             {orders.length === 0 ? (
               <p className="text-sm text-slate-500">No orders placed yet.</p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {orders.map((ord) => (
-                  <div key={ord.order_id} className="py-3 text-sm">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-medium text-slate-900">
-                        {ord.order_id}
-                      </span>
-                      <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
-                        ₹{ord.total_price.toLocaleString()}
-                      </span>
+                {orders.map((ord) => {
+                  const canAdvance = ord.status !== 'DELIVERED' && ord.status !== 'CANCELLED';
+                  const canCancel =
+                    ord.status === 'PLACED' ||
+                    ord.status === 'ACCEPTED' ||
+                    ord.status === 'PREPARING';
+                  return (
+                    <div key={ord.order_id} className="py-3 text-sm space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-medium text-slate-900">
+                          {ord.order_id} · {ord.status}
+                        </span>
+                        <span className="font-mono text-sm font-semibold tabular-nums text-slate-900">
+                          ₹{ord.total_price.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {ord.items.map((i) => `${i.quantity}× ${i.dish_name}`).join(', ')}
+                      </div>
+                      <div className="text-xs text-slate-400">
+                        {ord.delivery_address} · ETA {ord.estimated_eta_minutes}m ({ord.distance_km}km)
+                        {ord.high_value_reconfirmed ? ' · 2-step confirmed' : ''}
+                      </div>
+                      {(canAdvance || canCancel) && (
+                        <div className="flex items-center gap-2 pt-1">
+                          {canAdvance && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleAdvanceOrder(ord.order_id)}
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              Advance stage
+                            </button>
+                          )}
+                          {canCancel && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCancelOrder(ord.order_id)}
+                              className="rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                            >
+                              Cancel order
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <div className="mt-0.5 text-xs text-slate-500">
-                      {ord.items.map((i) => `${i.quantity}× ${i.dish_name}`).join(', ')}
-                    </div>
-                    <div className="mt-0.5 text-xs text-slate-400">
-                      {ord.delivery_address}
-                      {ord.high_value_reconfirmed ? ' · 2-step confirmed' : ''}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

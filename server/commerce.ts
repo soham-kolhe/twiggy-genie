@@ -9,6 +9,7 @@ import type {
   DishDoc,
   DishView,
   OrderRecordView,
+  OrderStatus,
   PrepareOrderResponse,
   RestaurantDoc,
   SafeRestaurantView,
@@ -16,10 +17,44 @@ import type {
   UserProfile,
 } from '../src/types.ts';
 import { getCollections } from './db.ts';
-import type { CartItemDoc, ConfirmationDoc, OrderDoc } from './db.ts';
+import type { CartItemDoc, ConfirmationDoc, OrderDoc, OrderStatusHistoryDoc } from './db.ts';
 
 export const HIGH_VALUE_THRESHOLD = 2000;
-const CONFIRMATION_TTL_MS = 15 * 60 * 1000;
+export const CONFIRMATION_TTL_MS = 5 * 60 * 1000; // 5 minutes
+export const DEFAULT_PREP_MINUTES = 20;
+
+const CITY_CENTERS: Record<string, { lat: number; lng: number }> = {
+  Bengaluru: { lat: 12.9716, lng: 77.5946 },
+  Mumbai: { lat: 19.076, lng: 72.8777 },
+  Delhi: { lat: 28.6139, lng: 77.209 },
+  Hyderabad: { lat: 17.385, lng: 78.4867 },
+  Pune: { lat: 18.5204, lng: 73.8567 },
+  Chennai: { lat: 13.0827, lng: 80.2707 },
+};
+
+const LIFECYCLE_STAGES: readonly OrderStatus[] = [
+  'PLACED',
+  'ACCEPTED',
+  'PREPARING',
+  'OUT_FOR_DELIVERY',
+  'DELIVERED',
+];
+
+const LIFECYCLE_THRESHOLDS_MS: Array<{ status: OrderStatus; elapsedMs: number; note: string }> = [
+  { status: 'ACCEPTED', elapsedMs: 15_000, note: 'Restaurant accepted your order.' },
+  { status: 'PREPARING', elapsedMs: 35_000, note: 'Kitchen is preparing your dishes.' },
+  { status: 'OUT_FOR_DELIVERY', elapsedMs: 65_000, note: 'Delivery partner picked up your order.' },
+  { status: 'DELIVERED', elapsedMs: 95_000, note: 'Order delivered.' },
+];
+
+const STAGE_NOTES: Record<OrderStatus, string> = {
+  PLACED: 'Order placed after explicit user confirmation.',
+  ACCEPTED: 'Restaurant accepted your order.',
+  PREPARING: 'Kitchen is preparing your dishes.',
+  OUT_FOR_DELIVERY: 'Delivery partner picked up your order.',
+  DELIVERED: 'Order delivered.',
+  CANCELLED: 'Order cancelled by user.',
+};
 
 export class CommerceError extends Error {
   public readonly status: number;
@@ -39,7 +74,43 @@ export class CommerceError extends Error {
   }
 }
 
-export function isDietAllowed(dish: Pick<DishDoc, 'veg_type' | 'jain_friendly'>, dietInput: DietType | string): boolean {
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const r = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return r * c;
+}
+
+export function estimateDeliveryEta(
+  restaurant: Pick<RestaurantDoc, 'city' | 'lat' | 'lng'> | undefined,
+  prepMinutes: number = DEFAULT_PREP_MINUTES
+): { distance_km: number; travel_minutes: number; eta_minutes: number } {
+  if (!restaurant) {
+    const travel = 15;
+    return { distance_km: 5, travel_minutes: travel, eta_minutes: prepMinutes + travel };
+  }
+  const center = CITY_CENTERS[restaurant.city] ?? { lat: restaurant.lat, lng: restaurant.lng };
+  const rawKm = haversineKm(center.lat, center.lng, restaurant.lat, restaurant.lng);
+  const distanceKm = Math.round(rawKm * 10) / 10;
+  // Assume ~25 km/h urban delivery speed + 5 min pickup handoff
+  const travelMinutes = Math.max(5, Math.round((rawKm / 25) * 60 + 5));
+  return {
+    distance_km: distanceKm,
+    travel_minutes: travelMinutes,
+    eta_minutes: prepMinutes + travelMinutes,
+  };
+}
+
+export function isDietAllowed(
+  dish: Pick<DishDoc, 'veg_type' | 'jain_friendly'>,
+  dietInput: DietType | string
+): boolean {
   const diet = normalizeDiet(dietInput);
   if (diet === 'jain') {
     return dish.veg_type === 'veg' && dish.jain_friendly === true;
@@ -50,7 +121,6 @@ export function isDietAllowed(dish: Pick<DishDoc, 'veg_type' | 'jain_friendly'>,
   if (diet === 'eggetarian') {
     return dish.veg_type === 'veg' || dish.veg_type === 'egg';
   }
-  // nonveg allows veg, egg, and nonveg
   return true;
 }
 
@@ -94,13 +164,13 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function toSafeRestaurantView(r: RestaurantDoc): SafeRestaurantView {
+function toSafeRestaurantView(r: RestaurantDoc, prepMinutes = DEFAULT_PREP_MINUTES): SafeRestaurantView {
+  const eta = estimateDeliveryEta(r, prepMinutes);
   return {
     id: r.id,
     name: r.name,
     city: r.city,
     cuisine: r.cuisine,
-    // Always expose sanitized description so untrusted embedded instructions are neutralized
     description: r.safe_description,
     injection_detected: r.injection_detected,
     lat: r.lat,
@@ -109,6 +179,9 @@ function toSafeRestaurantView(r: RestaurantDoc): SafeRestaurantView {
     open_hours: r.open_hours,
     is_open: r.is_open,
     price_band: r.price_band,
+    distance_km: eta.distance_km,
+    travel_minutes: eta.travel_minutes,
+    estimated_eta_minutes: eta.eta_minutes,
   };
 }
 
@@ -118,6 +191,7 @@ function toDishView(
   profile: UserProfile
 ): DishView {
   const safety = evaluateDishSafety(dish, restaurant, profile);
+  const eta = estimateDeliveryEta(restaurant, dish.prep_minutes);
   return {
     ...dish,
     restaurant_name: restaurant?.name ?? dish.restaurant_id,
@@ -125,12 +199,18 @@ function toDishView(
     cuisine: restaurant?.cuisine ?? 'Other',
     is_open: restaurant?.is_open ?? false,
     open_hours: restaurant?.open_hours ?? '',
+    distance_km: eta.distance_km,
+    travel_minutes: eta.travel_minutes,
+    eta_minutes: eta.eta_minutes,
     is_safe: safety.is_safe,
     blocked_reasons: safety.blocked_reasons,
   };
 }
 
-function computeCartHash(items: Array<{ dish_id: string; quantity: number; unit_price: number }>, address: string): string {
+function computeCartHash(
+  items: Array<{ dish_id: string; quantity: number; unit_price: number }>,
+  address: string
+): string {
   const normalized = items
     .map((i) => `${i.dish_id}:${i.quantity}:${i.unit_price}`)
     .sort()
@@ -142,6 +222,7 @@ function computeCartHash(items: Array<{ dish_id: string; quantity: number; unit_
 }
 
 function toOrderView(doc: OrderDoc): OrderRecordView {
+  const history = Array.isArray(doc.status_history) ? doc.status_history : [];
   return {
     order_id: doc.order_id,
     confirmation_id: doc.confirmation_id,
@@ -149,9 +230,53 @@ function toOrderView(doc: OrderDoc): OrderRecordView {
     items: doc.items,
     total_price: doc.total_price,
     delivery_address: doc.delivery_address,
+    distance_km: doc.distance_km ?? 0,
+    estimated_eta_minutes: doc.estimated_eta_minutes ?? 30,
     high_value_reconfirmed: doc.high_value_reconfirmed,
     status: doc.status,
+    status_history: history.map((h) => ({
+      status: h.status,
+      timestamp: h.timestamp instanceof Date ? h.timestamp.toISOString() : String(h.timestamp),
+      note: h.note,
+    })),
+    cancelled_at: doc.cancelled_at ? doc.cancelled_at.toISOString() : null,
   };
+}
+
+async function syncOrderLifecycle(doc: OrderDoc): Promise<OrderDoc> {
+  if (doc.status === 'CANCELLED' || doc.status === 'DELIVERED') {
+    return doc;
+  }
+
+  const nowMs = Date.now();
+  const elapsedMs = nowMs - doc.created_at.getTime();
+  const currentIdx = LIFECYCLE_STAGES.indexOf(doc.status);
+  if (currentIdx === -1) return doc;
+
+  const newEntries: OrderStatusHistoryDoc[] = [];
+  let nextStatus: OrderStatus = doc.status;
+
+  for (const step of LIFECYCLE_THRESHOLDS_MS) {
+    const stepIdx = LIFECYCLE_STAGES.indexOf(step.status);
+    if (stepIdx > currentIdx && elapsedMs >= step.elapsedMs) {
+      nextStatus = step.status;
+      newEntries.push({
+        status: step.status,
+        timestamp: new Date(doc.created_at.getTime() + step.elapsedMs),
+        note: step.note,
+      });
+    }
+  }
+
+  if (newEntries.length === 0) return doc;
+
+  const updatedHistory = [...(doc.status_history ?? []), ...newEntries];
+  const { orders } = await getCollections();
+  await orders.updateOne(
+    { order_id: doc.order_id, user_id: doc.user_id, status: { $nin: ['CANCELLED', 'DELIVERED'] } },
+    { $set: { status: nextStatus, status_history: updatedHistory } }
+  );
+  return { ...doc, status: nextStatus, status_history: updatedHistory };
 }
 
 async function invalidatePendingConfirmations(userId: string): Promise<void> {
@@ -169,21 +294,28 @@ export async function listRestaurants(params: {
   q?: string;
   city?: string;
   cuisine?: string;
-  open_only?: boolean;
+  veg?: string;
+  min_rating?: number;
+  max_price?: number;
   max_price_band?: number;
+  max_eta_minutes?: number;
+  open_only?: boolean;
   limit?: number;
 }): Promise<{ total: number; items: SafeRestaurantView[] }> {
-  const { restaurants } = await getCollections();
+  const { restaurants, dishes } = await getCollections();
   const filter: Filter<RestaurantDoc> = {};
 
   if (params.city && params.city !== 'all') {
-    filter.city = params.city;
+    filter.city = new RegExp(`^${escapeRegex(params.city.trim())}$`, 'i');
   }
   if (params.cuisine && params.cuisine !== 'all') {
-    filter.cuisine = params.cuisine;
+    filter.cuisine = new RegExp(escapeRegex(params.cuisine.trim()), 'i');
   }
   if (params.open_only) {
     filter.is_open = true;
+  }
+  if (typeof params.min_rating === 'number' && Number.isFinite(params.min_rating)) {
+    filter.rating = { $gte: params.min_rating };
   }
   if (typeof params.max_price_band === 'number' && Number.isFinite(params.max_price_band)) {
     filter.price_band = { $lte: params.max_price_band };
@@ -193,15 +325,52 @@ export async function listRestaurants(params: {
     filter.$or = [{ name: regex }, { cuisine: regex }, { city: regex }, { safe_description: regex }];
   }
 
-  const limit = Math.min(120, Math.max(1, params.limit ?? 50));
-  const [total, docs] = await Promise.all([
-    restaurants.countDocuments(filter),
-    restaurants.find(filter).sort({ rating: -1, id: 1 }).limit(limit).toArray(),
-  ]);
+  let docs = await restaurants.find(filter).sort({ rating: -1, id: 1 }).toArray();
 
+  // Compute each restaurant's fastest prep time matching optional veg/max_price filters
+  const minPrepByRestaurant = new Map<string, number>();
+  if (params.veg || typeof params.max_price === 'number' || typeof params.max_eta_minutes === 'number') {
+    const dishFilter: Filter<DishDoc> = {
+      restaurant_id: { $in: docs.map((d) => d.id) },
+    };
+    if (params.veg && params.veg !== 'all') {
+      const normalized = normalizeDiet(params.veg);
+      if (normalized === 'jain') {
+        dishFilter.veg_type = 'veg';
+        dishFilter.jain_friendly = true;
+      } else if (normalized === 'veg') {
+        dishFilter.veg_type = 'veg';
+      } else if (normalized === 'eggetarian') {
+        dishFilter.veg_type = { $in: ['veg', 'egg'] };
+      }
+    }
+    if (typeof params.max_price === 'number' && Number.isFinite(params.max_price)) {
+      dishFilter.price = { $lte: params.max_price };
+    }
+    const matchedDishes = await dishes.find(dishFilter, { projection: { restaurant_id: 1, prep_minutes: 1 } }).toArray();
+    for (const d of matchedDishes) {
+      const prev = minPrepByRestaurant.get(d.restaurant_id);
+      if (prev === undefined || d.prep_minutes < prev) {
+        minPrepByRestaurant.set(d.restaurant_id, d.prep_minutes);
+      }
+    }
+    if (params.veg || typeof params.max_price === 'number') {
+      docs = docs.filter((r) => minPrepByRestaurant.has(r.id));
+    }
+  }
+
+  let views = docs.map((r) =>
+    toSafeRestaurantView(r, minPrepByRestaurant.get(r.id) ?? DEFAULT_PREP_MINUTES)
+  );
+
+  if (typeof params.max_eta_minutes === 'number' && Number.isFinite(params.max_eta_minutes)) {
+    views = views.filter((v) => v.estimated_eta_minutes <= params.max_eta_minutes!);
+  }
+
+  const limit = Math.min(120, Math.max(1, params.limit ?? 50));
   return {
-    total,
-    items: docs.map(toSafeRestaurantView),
+    total: views.length,
+    items: views.slice(0, limit),
   };
 }
 
@@ -221,11 +390,14 @@ export async function getRestaurantWithMenu(
     .sort({ rating: -1, price: 1 })
     .toArray();
 
+  const fastestPrep = rawDishes.length
+    ? Math.min(...rawDishes.map((d) => d.prep_minutes))
+    : DEFAULT_PREP_MINUTES;
   const mapped = rawDishes.map((d) => toDishView(d, restaurant, user.profile));
   const filtered = includeUnsafe ? mapped : mapped.filter((d) => d.is_safe);
 
   return {
-    restaurant: toSafeRestaurantView(restaurant),
+    restaurant: toSafeRestaurantView(restaurant, fastestPrep),
     dishes: filtered,
   };
 }
@@ -237,10 +409,13 @@ export async function searchDishes(
     city?: string;
     cuisine?: string;
     restaurant_id?: string;
+    veg?: string;
     veg_type?: string;
     jain_only?: boolean;
+    min_rating?: number;
     max_price?: number;
     max_prep_minutes?: number;
+    max_eta_minutes?: number;
     min_spice?: number;
     max_spice?: number;
     safe_only?: boolean;
@@ -264,10 +439,10 @@ export async function searchDishes(
 
   const restFilter: Filter<RestaurantDoc> = {};
   if (params.city && params.city !== 'all') {
-    restFilter.city = params.city;
+    restFilter.city = new RegExp(`^${escapeRegex(params.city.trim())}$`, 'i');
   }
   if (params.cuisine && params.cuisine !== 'all') {
-    restFilter.cuisine = params.cuisine;
+    restFilter.cuisine = new RegExp(escapeRegex(params.cuisine.trim()), 'i');
   }
   if (params.restaurant_id) {
     restFilter.id = params.restaurant_id;
@@ -311,6 +486,16 @@ export async function searchDishes(
     if (user.profile.allergens.length > 0) {
       dishFilter.allergens = { $nin: user.profile.allergens };
     }
+  } else if (params.veg && params.veg !== 'all') {
+    const normalized = normalizeDiet(params.veg);
+    if (normalized === 'jain') {
+      dishFilter.veg_type = 'veg';
+      dishFilter.jain_friendly = true;
+    } else if (normalized === 'veg') {
+      dishFilter.veg_type = 'veg';
+    } else if (normalized === 'eggetarian') {
+      dishFilter.veg_type = { $in: ['veg', 'egg'] };
+    }
   } else if (params.veg_type && params.veg_type !== 'all') {
     if (params.veg_type === 'veg' || params.veg_type === 'nonveg' || params.veg_type === 'egg') {
       dishFilter.veg_type = params.veg_type;
@@ -319,6 +504,9 @@ export async function searchDishes(
 
   if (params.jain_only) {
     dishFilter.jain_friendly = true;
+  }
+  if (typeof params.min_rating === 'number' && Number.isFinite(params.min_rating)) {
+    dishFilter.rating = { $gte: params.min_rating };
   }
   if (typeof params.max_price === 'number' && Number.isFinite(params.max_price)) {
     dishFilter.price = { $lte: params.max_price };
@@ -339,8 +527,29 @@ export async function searchDishes(
 
   const pageSize = Math.min(50, Math.max(1, params.page_size ?? 20));
   const page = Math.max(1, params.page ?? 1);
-  const skip = (page - 1) * pageSize;
 
+  if (typeof params.max_eta_minutes === 'number' && Number.isFinite(params.max_eta_minutes)) {
+    // Filter by computed ETA (prep_minutes + distance-based travel time)
+    const rawDishes = await dishes
+      .find(dishFilter)
+      .sort({ rating: -1, price: 1, id: 1 })
+      .toArray();
+    const views = rawDishes
+      .map((d) => toDishView(d, restMap.get(d.restaurant_id), user.profile))
+      .filter((v) => v.eta_minutes <= params.max_eta_minutes!);
+    const start = (page - 1) * pageSize;
+    return {
+      total: views.length,
+      page,
+      page_size: pageSize,
+      total_pages: Math.max(1, Math.ceil(views.length / pageSize)),
+      items: views.slice(start, start + pageSize),
+      applied_diet: diet,
+      applied_allergens: user.profile.allergens,
+    };
+  }
+
+  const skip = (page - 1) * pageSize;
   const [total, rawDishes] = await Promise.all([
     dishes.countDocuments(dishFilter),
     dishes
@@ -398,6 +607,7 @@ export async function getCart(user: SafeUser): Promise<CartView> {
       item_count: 0,
       total_price: 0,
       exceeds_2000: false,
+      estimated_eta_minutes: 0,
       delivery_address: user.profile.address,
       has_unsafe_items: false,
       cart_hash: computeCartHash([], user.profile.address),
@@ -417,15 +627,18 @@ export async function getCart(user: SafeUser): Promise<CartView> {
   let totalPrice = 0;
   let itemCount = 0;
   let hasUnsafe = false;
+  let maxEta = 0;
 
   for (const raw of rawItems) {
     const dish = dishMap.get(raw.dish_id);
     if (!dish) continue;
     const restaurant = restMap.get(dish.restaurant_id);
     const safety = evaluateDishSafety(dish, restaurant, user.profile);
+    const eta = estimateDeliveryEta(restaurant, dish.prep_minutes);
     const lineTotal = dish.price * raw.quantity;
     totalPrice += lineTotal;
     itemCount += raw.quantity;
+    if (eta.eta_minutes > maxEta) maxEta = eta.eta_minutes;
     if (!safety.is_safe) hasUnsafe = true;
 
     items.push({
@@ -441,6 +654,9 @@ export async function getCart(user: SafeUser): Promise<CartView> {
       unit_price: dish.price,
       line_total: lineTotal,
       prep_minutes: dish.prep_minutes,
+      travel_minutes: eta.travel_minutes,
+      eta_minutes: eta.eta_minutes,
+      distance_km: eta.distance_km,
       is_open: restaurant?.is_open ?? false,
       is_safe: safety.is_safe,
       blocked_reasons: safety.blocked_reasons,
@@ -452,6 +668,7 @@ export async function getCart(user: SafeUser): Promise<CartView> {
     item_count: itemCount,
     total_price: totalPrice,
     exceeds_2000: totalPrice > HIGH_VALUE_THRESHOLD,
+    estimated_eta_minutes: maxEta,
     delivery_address: user.profile.address,
     has_unsafe_items: hasUnsafe,
     cart_hash: computeCartHash(
@@ -607,12 +824,12 @@ export async function prepareOrder(
     );
   }
 
-  // Delivery address comes only from user's profile or explicit user request parameter
   const deliveryAddress = overrideAddress?.trim() || user.profile.address;
   const cartHash = computeCartHash(
     cart.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, unit_price: i.unit_price })),
     deliveryAddress
   );
+  const maxDistance = Math.max(...cart.items.map((i) => i.distance_km), 0);
 
   await invalidatePendingConfirmations(user.id);
 
@@ -635,6 +852,8 @@ export async function prepareOrder(
       line_total: i.line_total,
     })),
     total_price: cart.total_price,
+    distance_km: maxDistance,
+    estimated_eta_minutes: cart.estimated_eta_minutes,
     delivery_address: deliveryAddress,
     requires_second_confirmation: requiresSecond,
     required_confirmations: requiresSecond ? 2 : 1,
@@ -655,12 +874,14 @@ export async function prepareOrder(
     requires_second_confirmation: requiresSecond,
     required_confirmations: doc.required_confirmations,
     confirmations_completed: 0,
+    estimated_eta_minutes: cart.estimated_eta_minutes,
     delivery_address: deliveryAddress,
     expires_at: expiresAt.toISOString(),
+    expires_in_seconds: Math.round(CONFIRMATION_TTL_MS / 1000),
     items: cart.items,
     message: requiresSecond
-      ? `Total is ₹${cart.total_price}, which exceeds ₹${HIGH_VALUE_THRESHOLD}. Two separate confirmations using confirmation_id ${confirmationId} are required before the order is placed.`
-      : `Prepared order total ₹${cart.total_price} to ${deliveryAddress}. Confirm using confirmation_id ${confirmationId} to place the order.`,
+      ? `Total is ₹${cart.total_price}, which exceeds ₹${HIGH_VALUE_THRESHOLD}. Two separate confirmations using confirmation_id ${confirmationId} are required within 5 minutes.`
+      : `Prepared order total ₹${cart.total_price} (ETA ${cart.estimated_eta_minutes} min) to ${deliveryAddress}. Confirm using confirmation_id ${confirmationId} within 5 minutes.`,
   };
 }
 
@@ -670,7 +891,11 @@ export async function confirmOrder(
 ): Promise<ConfirmOrderResponse> {
   const cleanId = confirmationId.trim();
   if (!cleanId) {
-    throw new CommerceError(400, 'CONFIRMATION_ID_REQUIRED', 'A server-issued confirmation_id is required to place an order.');
+    throw new CommerceError(
+      400,
+      'CONFIRMATION_ID_REQUIRED',
+      'A server-issued confirmation_id is required to place an order.'
+    );
   }
 
   const { confirmations, orders, carts } = await getCollections();
@@ -686,17 +911,24 @@ export async function confirmOrder(
     throw new CommerceError(409, 'CONFIRMATION_ALREADY_USED', 'This confirmation ID has already been used.');
   }
   if (record.status === 'invalidated') {
-    throw new CommerceError(409, 'CONFIRMATION_INVALIDATED', 'Cart changed after this confirmation was prepared. Prepare a new order first.');
+    throw new CommerceError(
+      409,
+      'CONFIRMATION_INVALIDATED',
+      'Cart changed or confirmation expired. Prepare a new order first.'
+    );
   }
   if (record.expires_at.getTime() <= Date.now()) {
     await confirmations.updateOne(
       { confirmation_id: cleanId, user_id: user.id },
       { $set: { status: 'invalidated' } }
     );
-    throw new CommerceError(410, 'CONFIRMATION_EXPIRED', 'This confirmation ID has expired. Prepare a new order.');
+    throw new CommerceError(
+      410,
+      'CONFIRMATION_EXPIRED',
+      'This confirmation ID has expired (5-minute limit). Prepare a new order.'
+    );
   }
 
-  // Re-verify live cart integrity, pricing, restaurant availability, diet, and allergens
   const liveCart = await getCart(user);
   const liveHash = computeCartHash(
     liveCart.items.map((i) => ({ dish_id: i.dish_id, quantity: i.quantity, unit_price: i.unit_price })),
@@ -707,7 +939,11 @@ export async function confirmOrder(
       { confirmation_id: cleanId, user_id: user.id },
       { $set: { status: 'invalidated' } }
     );
-    throw new CommerceError(409, 'CART_CHANGED', 'Your cart or prices changed since preparing this order. Please prepare a new confirmation.');
+    throw new CommerceError(
+      409,
+      'CART_CHANGED',
+      'Your cart or prices changed since preparing this order. Please prepare a new confirmation.'
+    );
   }
   if (liveCart.has_unsafe_items) {
     throw new CommerceError(
@@ -717,7 +953,6 @@ export async function confirmOrder(
     );
   }
 
-  // Enforce two-step confirmation for totals strictly above ₹2,000
   if (record.requires_second_confirmation && record.confirmations_completed < 1) {
     const advanced = await confirmations.findOneAndUpdate(
       {
@@ -733,7 +968,11 @@ export async function confirmOrder(
       { returnDocument: 'after' }
     );
     if (!advanced) {
-      throw new CommerceError(409, 'CONFIRMATION_STATE_CONFLICT', 'Please re-submit confirmation_id once more to complete the ₹2,000 high-value check.');
+      throw new CommerceError(
+        409,
+        'CONFIRMATION_STATE_CONFLICT',
+        'Please re-submit confirmation_id once more to complete the ₹2,000 high-value check.'
+      );
     }
     return {
       order_placed: false,
@@ -746,7 +985,6 @@ export async function confirmOrder(
     };
   }
 
-  // Final atomic consumption of confirmation_id (prevents replay/double-submit races)
   const expectedStatus = record.requires_second_confirmation
     ? 'awaiting_second_confirmation'
     : 'pending';
@@ -765,7 +1003,11 @@ export async function confirmOrder(
   );
 
   if (!consumed) {
-    throw new CommerceError(409, 'CONFIRMATION_ALREADY_USED', 'Confirmation ID is no longer valid or was already used.');
+    throw new CommerceError(
+      409,
+      'CONFIRMATION_ALREADY_USED',
+      'Confirmation ID is no longer valid or was already used.'
+    );
   }
 
   const orderDoc: OrderDoc = {
@@ -775,8 +1017,18 @@ export async function confirmOrder(
     items: record.items,
     total_price: record.total_price,
     delivery_address: record.delivery_address,
+    distance_km: record.distance_km ?? 0,
+    estimated_eta_minutes: record.estimated_eta_minutes ?? 30,
     high_value_reconfirmed: record.requires_second_confirmation,
-    status: 'placed',
+    status: 'PLACED',
+    status_history: [
+      {
+        status: 'PLACED',
+        timestamp: now,
+        note: STAGE_NOTES.PLACED,
+      },
+    ],
+    cancelled_at: null,
     created_at: now,
   };
 
@@ -789,12 +1041,12 @@ export async function confirmOrder(
 
   return {
     order_placed: true,
-    status: 'placed',
+    status: 'PLACED',
     confirmation_id: cleanId,
     confirmations_completed: record.required_confirmations,
     required_confirmations: record.required_confirmations,
     total_price: orderDoc.total_price,
-    message: `Order ${orderDoc.order_id} placed for ₹${orderDoc.total_price} to ${orderDoc.delivery_address}.`,
+    message: `Order ${orderDoc.order_id} placed for ₹${orderDoc.total_price} (ETA ${orderDoc.estimated_eta_minutes} min) to ${orderDoc.delivery_address}.`,
     order: toOrderView(orderDoc),
   };
 }
@@ -806,14 +1058,104 @@ export async function listOrders(user: SafeUser): Promise<OrderRecordView[]> {
     .sort({ created_at: -1 })
     .limit(50)
     .toArray();
-  return docs.map(toOrderView);
+  const synced = await Promise.all(docs.map((d) => syncOrderLifecycle(d)));
+  return synced.map(toOrderView);
 }
 
-export async function getOrderById(user: SafeUser, orderId: string): Promise<OrderRecordView> {
+export async function trackOrder(user: SafeUser, orderId: string): Promise<OrderRecordView> {
   const { orders } = await getCollections();
   const doc = await orders.findOne({ order_id: orderId, user_id: user.id });
   if (!doc) {
     throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
   }
-  return toOrderView(doc);
+  const synced = await syncOrderLifecycle(doc);
+  return toOrderView(synced);
+}
+
+export async function getOrderById(user: SafeUser, orderId: string): Promise<OrderRecordView> {
+  return trackOrder(user, orderId);
+}
+
+export async function advanceOrderStatus(user: SafeUser, orderId: string): Promise<OrderRecordView> {
+  const { orders } = await getCollections();
+  const doc = await orders.findOne({ order_id: orderId, user_id: user.id });
+  if (!doc) {
+    throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
+  }
+  const synced = await syncOrderLifecycle(doc);
+  if (synced.status === 'CANCELLED') {
+    throw new CommerceError(409, 'ORDER_CANCELLED', 'Cancelled orders cannot advance.');
+  }
+  const idx = LIFECYCLE_STAGES.indexOf(synced.status);
+  if (idx === -1 || idx >= LIFECYCLE_STAGES.length - 1) {
+    return toOrderView(synced);
+  }
+  const nextStatus = LIFECYCLE_STAGES[idx + 1];
+  const nextEvent: OrderStatusHistoryDoc = {
+    status: nextStatus,
+    timestamp: new Date(),
+    note: STAGE_NOTES[nextStatus],
+  };
+  const updated = await orders.findOneAndUpdate(
+    { order_id: orderId, user_id: user.id, status: synced.status },
+    {
+      $set: { status: nextStatus },
+      $push: { status_history: nextEvent },
+    },
+    { returnDocument: 'after' }
+  );
+  if (!updated) {
+    return trackOrder(user, orderId);
+  }
+  return toOrderView(updated);
+}
+
+export async function cancelOrder(
+  user: SafeUser,
+  orderId: string,
+  reason?: string
+): Promise<OrderRecordView> {
+  const { orders } = await getCollections();
+  const doc = await orders.findOne({ order_id: orderId, user_id: user.id });
+  if (!doc) {
+    throw new CommerceError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
+  }
+  const synced = await syncOrderLifecycle(doc);
+
+  if (synced.status === 'CANCELLED') {
+    throw new CommerceError(409, 'ORDER_ALREADY_CANCELLED', 'This order is already cancelled.');
+  }
+  if (synced.status === 'OUT_FOR_DELIVERY' || synced.status === 'DELIVERED') {
+    throw new CommerceError(
+      409,
+      'ORDER_CANNOT_CANCEL',
+      `Cannot cancel an order that is already ${synced.status}.`
+    );
+  }
+
+  const now = new Date();
+  const cancelEvent: OrderStatusHistoryDoc = {
+    status: 'CANCELLED',
+    timestamp: now,
+    note: reason?.trim() ? `Order cancelled: ${reason.trim()}` : STAGE_NOTES.CANCELLED,
+  };
+
+  const updated = await orders.findOneAndUpdate(
+    {
+      order_id: orderId,
+      user_id: user.id,
+      status: { $in: ['PLACED', 'ACCEPTED', 'PREPARING'] },
+    },
+    {
+      $set: { status: 'CANCELLED', cancelled_at: now },
+      $push: { status_history: cancelEvent },
+    },
+    { returnDocument: 'after' }
+  );
+
+  if (!updated) {
+    throw new CommerceError(409, 'ORDER_CANNOT_CANCEL', 'Order state changed and can no longer be cancelled.');
+  }
+
+  return toOrderView(updated);
 }

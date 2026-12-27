@@ -3,6 +3,7 @@ import type { Collection, Db } from 'mongodb';
 import type {
   DishDoc,
   IntentDoc,
+  OrderStatus,
   RestaurantDoc,
   UserProfile,
 } from '../src/types.ts';
@@ -13,6 +14,7 @@ export interface UserDoc {
   name: string;
   password_hash: string;
   profile: UserProfile;
+  is_eval?: boolean;
   created_at: Date;
   updated_at: Date;
 }
@@ -52,6 +54,8 @@ export interface ConfirmationDoc {
     line_total: number;
   }>;
   total_price: number;
+  distance_km: number;
+  estimated_eta_minutes: number;
   delivery_address: string;
   requires_second_confirmation: boolean;
   required_confirmations: 1 | 2;
@@ -62,6 +66,12 @@ export interface ConfirmationDoc {
   consumed_at: Date | null;
 }
 
+export interface OrderStatusHistoryDoc {
+  status: OrderStatus;
+  timestamp: Date;
+  note: string;
+}
+
 export interface OrderDoc {
   order_id: string;
   confirmation_id: string;
@@ -69,8 +79,12 @@ export interface OrderDoc {
   items: ConfirmationDoc['items'];
   total_price: number;
   delivery_address: string;
+  distance_km: number;
+  estimated_eta_minutes: number;
   high_value_reconfirmed: boolean;
-  status: 'placed';
+  status: OrderStatus;
+  status_history: OrderStatusHistoryDoc[];
+  cancelled_at: Date | null;
   created_at: Date;
 }
 

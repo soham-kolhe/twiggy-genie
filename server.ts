@@ -2,7 +2,12 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HealthResponse } from './src/types.ts';
-import { createAuthRouter, requireAuth } from './server/auth.ts';
+import {
+  createAuthRouter,
+  createEvalUserAndToken,
+  evalTokenRequestSchema,
+  requireAuth,
+} from './server/auth.ts';
 import type { AuthenticatedRequest } from './server/auth.ts';
 import { createCommerceRouter } from './server/commerceRoutes.ts';
 import {
@@ -14,6 +19,7 @@ import {
   isMongoConfigured,
   isMongoConnected,
 } from './server/db.ts';
+import { handleMcpRequest } from './server/mcp.ts';
 import { seedDatabase } from './server/seed.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -36,7 +42,7 @@ app.get('/api/health', async (_req, res) => {
   const counts = await getCollectionCounts().catch(() => null);
   const payload: HealthResponse = {
     status: 'ok',
-    step: '2/6 commerce API',
+    step: '3/6 MCP server',
     mongodb_configured: isMongoConfigured(),
     mongodb_connected: isMongoConnected(),
     mongodb_error: getLastMongoError(),
@@ -46,8 +52,30 @@ app.get('/api/health', async (_req, res) => {
   res.json(payload);
 });
 
+app.post('/api/eval/token', async (req, res) => {
+  const parsed = evalTokenRequestSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Invalid eval token request.',
+    });
+    return;
+  }
+  try {
+    const { token } = await createEvalUserAndToken(parsed.data);
+    res.status(201).json({ token });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to create eval token.';
+    const status = message.includes('MONGODB_URI') ? 503 : 500;
+    res.status(status).json({ error: message });
+  }
+});
+
 app.use('/api/auth', createAuthRouter());
 app.use('/api/commerce', createCommerceRouter());
+
+app.all('/mcp', (req, res) => {
+  void handleMcpRequest(req, res);
+});
 
 app.post('/api/seed', requireAuth, async (_req: AuthenticatedRequest, res) => {
   try {

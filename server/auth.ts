@@ -180,6 +180,48 @@ async function issueSession(userId: string, label: string): Promise<{ token: str
   return { token, session };
 }
 
+export const evalTokenRequestSchema = z.object({
+  diet: dietEnum.default('veg'),
+  allergens: z.array(allergenEnum).max(ALLOWED_ALLERGENS.length).default([]),
+  city: cityEnum.default('Bengaluru'),
+  budget: z.number().int().min(1).max(100000).nullable().optional(),
+});
+
+export async function createEvalUserAndToken(input: {
+  diet: UserProfile['diet'];
+  allergens: string[];
+  city: string;
+  budget?: number | null;
+}): Promise<{ token: string; user: SafeUser }> {
+  const { users } = await getCollections();
+  const now = new Date();
+  const unique = crypto.randomUUID();
+  const profile: UserProfile = {
+    diet: normalizeDiet(input.diet),
+    allergens: [...new Set(input.allergens.map((a) => a.toLowerCase()))],
+    city: input.city,
+    budget: input.budget ?? null,
+    address: `Eval Address, ${input.city}`,
+  };
+
+  // Unusable random password hash — eval accounts only authenticate via their issued bearer token
+  const unusablePassword = crypto.randomBytes(32).toString('hex');
+  const user: UserDoc = {
+    id: `usr_eval_${unique}`,
+    email: `eval-${unique}@eval.twiggy-genie.local`,
+    name: `Eval User (${input.city})`,
+    password_hash: await hashPassword(unusablePassword),
+    profile,
+    is_eval: true,
+    created_at: now,
+    updated_at: now,
+  };
+
+  await users.insertOne(user);
+  const { token } = await issueSession(user.id, 'Eval token');
+  return { token, user: toSafeUser(user) };
+}
+
 function handleDbError(res: Response, err: unknown): void {
   const message = err instanceof Error ? err.message : 'Database request failed.';
   if (message.includes('MONGODB_URI')) {

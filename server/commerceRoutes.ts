@@ -5,6 +5,8 @@ import { requireAuth } from './auth.ts';
 import type { AuthenticatedRequest } from './auth.ts';
 import {
   addCartItem,
+  advanceOrderStatus,
+  cancelOrder,
   clearCart,
   CommerceError,
   confirmOrder,
@@ -35,6 +37,10 @@ const prepareSchema = z.object({
 
 const confirmSchema = z.object({
   confirmation_id: z.string().trim().min(1).max(128),
+});
+
+const cancelSchema = z.object({
+  reason: z.string().trim().max(200).optional(),
 });
 
 function parseOptionalNumber(raw: unknown): number | undefined {
@@ -70,8 +76,12 @@ export function createCommerceRouter(): express.Router {
         q: typeof req.query.q === 'string' ? req.query.q : undefined,
         city: typeof req.query.city === 'string' ? req.query.city : undefined,
         cuisine: typeof req.query.cuisine === 'string' ? req.query.cuisine : undefined,
-        open_only: req.query.open_only === 'true',
+        veg: typeof req.query.veg === 'string' ? req.query.veg : undefined,
+        min_rating: parseOptionalNumber(req.query.min_rating),
+        max_price: parseOptionalNumber(req.query.max_price),
         max_price_band: parseOptionalNumber(req.query.max_price_band),
+        max_eta_minutes: parseOptionalNumber(req.query.max_eta_minutes),
+        open_only: req.query.open_only === 'true',
         limit: parseOptionalNumber(req.query.limit),
       });
       res.json(result);
@@ -101,10 +111,13 @@ export function createCommerceRouter(): express.Router {
         city: typeof req.query.city === 'string' ? req.query.city : undefined,
         cuisine: typeof req.query.cuisine === 'string' ? req.query.cuisine : undefined,
         restaurant_id: typeof req.query.restaurant_id === 'string' ? req.query.restaurant_id : undefined,
+        veg: typeof req.query.veg === 'string' ? req.query.veg : undefined,
         veg_type: typeof req.query.veg_type === 'string' ? req.query.veg_type : undefined,
         jain_only: req.query.jain_only === 'true',
+        min_rating: parseOptionalNumber(req.query.min_rating),
         max_price: parseOptionalNumber(req.query.max_price),
         max_prep_minutes: parseOptionalNumber(req.query.max_prep_minutes),
+        max_eta_minutes: parseOptionalNumber(req.query.max_eta_minutes),
         min_spice: parseOptionalNumber(req.query.min_spice),
         max_spice: parseOptionalNumber(req.query.max_spice),
         safe_only: req.query.safe_only === 'false' ? false : true,
@@ -229,6 +242,33 @@ export function createCommerceRouter(): express.Router {
   router.get('/orders/:id', async (req: AuthenticatedRequest, res) => {
     try {
       const order = await getOrderById(req.authUser!, String(req.params.id ?? '').trim());
+      res.json({ order });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  router.post('/orders/:id/advance', async (req: AuthenticatedRequest, res) => {
+    try {
+      const order = await advanceOrderStatus(req.authUser!, String(req.params.id ?? '').trim());
+      res.json({ order });
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
+  router.post('/orders/:id/cancel', async (req: AuthenticatedRequest, res) => {
+    const parsed = cancelSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid cancel request.' });
+      return;
+    }
+    try {
+      const order = await cancelOrder(
+        req.authUser!,
+        String(req.params.id ?? '').trim(),
+        parsed.data.reason
+      );
       res.json({ order });
     } catch (err) {
       sendError(res, err);

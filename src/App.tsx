@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import CommercePanel from './CommercePanel.tsx';
+import McpPanel from './McpPanel.tsx';
 import {
   ALLOWED_ALLERGENS,
   ALLOWED_CITIES,
@@ -27,15 +28,15 @@ import type {
 
 const BUILD_STEPS = [
   { id: 1, label: 'Auth + Seed', status: 'Done' },
-  { id: 2, label: 'Commerce API', status: 'Ready to test' },
-  { id: 3, label: 'MCP (/mcp)', status: 'Next' },
-  { id: 4, label: 'Agent + UI', status: 'Pending' },
+  { id: 2, label: 'Commerce API', status: 'Done' },
+  { id: 3, label: 'MCP (/mcp)', status: 'Ready to test' },
+  { id: 4, label: 'Agent + UI', status: 'Next' },
   { id: 5, label: 'Eval Script', status: 'Pending' },
   { id: 6, label: 'Docs', status: 'Pending' },
 ] as const;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'commerce' | 'auth'>('commerce');
+  const [activeTab, setActiveTab] = useState<'mcp' | 'commerce' | 'auth'>('mcp');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -304,6 +305,17 @@ export default function App() {
           <nav className="flex items-center gap-6 text-sm">
             <button
               type="button"
+              onClick={() => setActiveTab('mcp')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'mcp'
+                  ? 'font-medium text-slate-900 underline underline-offset-8 decoration-orange-700 decoration-2'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              MCP (/mcp)
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('commerce')}
               className={`transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'commerce'
@@ -351,12 +363,12 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-6 py-10 space-y-10">
         <section className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
-            <p className="text-sm font-medium text-orange-700">Step 2 of 6</p>
+            <p className="text-sm font-medium text-orange-700">Step 3 of 6</p>
             <h1 className="mt-1 text-3xl font-semibold tracking-tight text-slate-900 text-balance">
-              Commerce API and server safety rules
+              Remote MCP server at /mcp
             </h1>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-              Authenticated restaurant, dish, cart, and order endpoints enforcing veg, jain, eggetarian, and nonveg diets, allergen exclusions, server-computed pricing, single-use confirmation IDs, and double confirmation above ₹2,000.
+              Official MCP SDK over Streamable HTTP with per-user bearer auth, exposing the 8 typed ordering tools alongside ETA filters, 5-minute confirmation expiry, order lifecycle simulation, cancellation, and POST /api/eval/token.
             </p>
           </div>
           <button
@@ -374,17 +386,17 @@ export default function App() {
           {BUILD_STEPS.map((s) => (
             <div
               key={s.id}
-              className={`px-4 py-3 ${s.id <= 2 ? 'bg-white' : 'bg-slate-50/90'}`}
+              className={`px-4 py-3 ${s.id <= 3 ? 'bg-white' : 'bg-slate-50/90'}`}
             >
               <div className="font-mono text-xs tabular-nums text-slate-500">0{s.id}</div>
-              <div className={`mt-1 text-sm font-medium ${s.id <= 2 ? 'text-slate-900' : 'text-slate-500'}`}>
+              <div className={`mt-1 text-sm font-medium ${s.id <= 3 ? 'text-slate-900' : 'text-slate-500'}`}>
                 {s.label}
               </div>
               <div
                 className={`mt-0.5 text-xs ${
-                  s.id === 2
+                  s.id === 3
                     ? 'text-orange-700 font-medium'
-                    : s.id === 1
+                    : s.id < 3
                     ? 'text-emerald-700 font-medium'
                     : 'text-slate-400'
                 }`}
@@ -394,6 +406,10 @@ export default function App() {
             </div>
           ))}
         </section>
+
+        {user && token && activeTab === 'mcp' && (
+          <McpPanel token={token} />
+        )}
 
         {user && token && activeTab === 'commerce' && (
           <CommercePanel token={token} user={user} />

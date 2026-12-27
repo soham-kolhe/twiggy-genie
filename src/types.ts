@@ -105,6 +105,20 @@ export interface RestaurantDoc {
   price_band: number;
 }
 
+export type OrderStatus =
+  | 'PLACED'
+  | 'ACCEPTED'
+  | 'PREPARING'
+  | 'OUT_FOR_DELIVERY'
+  | 'DELIVERED'
+  | 'CANCELLED';
+
+export interface OrderStatusEvent {
+  status: OrderStatus;
+  timestamp: string;
+  note: string;
+}
+
 export interface SafeRestaurantView {
   id: string;
   name: string;
@@ -118,6 +132,9 @@ export interface SafeRestaurantView {
   open_hours: string;
   is_open: boolean;
   price_band: number;
+  distance_km: number;
+  travel_minutes: number;
+  estimated_eta_minutes: number;
 }
 
 export interface DishDoc {
@@ -139,6 +156,9 @@ export interface DishView extends DishDoc {
   cuisine: string;
   is_open: boolean;
   open_hours: string;
+  distance_km: number;
+  travel_minutes: number;
+  eta_minutes: number;
   is_safe: boolean;
   blocked_reasons: string[];
 }
@@ -168,6 +188,9 @@ export interface CartItemView {
   unit_price: number;
   line_total: number;
   prep_minutes: number;
+  travel_minutes: number;
+  eta_minutes: number;
+  distance_km: number;
   is_open: boolean;
   is_safe: boolean;
   blocked_reasons: string[];
@@ -178,6 +201,7 @@ export interface CartView {
   item_count: number;
   total_price: number;
   exceeds_2000: boolean;
+  estimated_eta_minutes: number;
   delivery_address: string;
   has_unsafe_items: boolean;
   cart_hash: string;
@@ -190,8 +214,10 @@ export interface PrepareOrderResponse {
   requires_second_confirmation: boolean;
   required_confirmations: 1 | 2;
   confirmations_completed: 0;
+  estimated_eta_minutes: number;
   delivery_address: string;
   expires_at: string;
+  expires_in_seconds: number;
   items: CartItemView[];
   message: string;
 }
@@ -211,13 +237,17 @@ export interface OrderRecordView {
   }>;
   total_price: number;
   delivery_address: string;
+  distance_km: number;
+  estimated_eta_minutes: number;
   high_value_reconfirmed: boolean;
-  status: 'placed';
+  status: OrderStatus;
+  status_history: OrderStatusEvent[];
+  cancelled_at: string | null;
 }
 
 export interface ConfirmOrderResponse {
   order_placed: boolean;
-  status: 'second_confirmation_required' | 'placed';
+  status: 'second_confirmation_required' | 'PLACED';
   confirmation_id: string;
   confirmations_completed: number;
   required_confirmations: 1 | 2;
