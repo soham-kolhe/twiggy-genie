@@ -5,8 +5,10 @@ import {
   Copy,
   KeyRound,
   LogOut,
+  Plug,
   ShieldCheck,
   Trash2,
+  UtensilsCrossed,
 } from 'lucide-react';
 import CommercePanel from './CommercePanel.tsx';
 import EvalPanel from './EvalPanel.tsx';
@@ -252,19 +254,25 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-slate-50 text-slate-900">
+    <div
+      className={
+        user
+          ? 'min-h-dvh w-full overflow-x-clip bg-slate-50 text-slate-900'
+          : 'min-h-dvh w-full overflow-x-clip bg-gradient-to-br from-orange-100 via-orange-50/70 to-white text-slate-900'
+      }
+    >
       {user && (
-        <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4 py-3 sm:px-6 sm:py-4">
+        <header className="w-full min-w-0 overflow-x-clip border-b border-slate-200 bg-white">
+          <div className="mx-auto flex w-full max-w-6xl min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-4 py-3 sm:px-6 md:flex-nowrap md:py-4">
             <span className="text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               Twiggy Genie
             </span>
 
-            <div className="flex items-center gap-3 shrink-0 sm:order-3">
+            <div className="flex items-center shrink-0 md:order-3">
               <button
                 type="button"
                 onClick={() => void handleLogout()}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 focus-visible:ring-offset-2"
               >
                 <LogOut className="h-4 w-4" />
                 Sign out
@@ -273,7 +281,7 @@ export default function App() {
 
             <nav
               aria-label="Primary"
-              className="order-3 flex w-full flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-100 pt-2.5 text-sm sm:order-2 sm:w-auto sm:border-t-0 sm:pt-0 sm:gap-x-6"
+              className="order-3 flex w-full min-w-0 max-w-full items-center justify-start gap-x-5 overflow-x-auto border-t border-slate-100 px-0.5 pt-2.5 pb-1 text-sm [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:order-2 md:w-auto md:flex-1 md:border-t-0 md:pt-1 md:pb-1 md:gap-x-6 lg:justify-center"
             >
               {([
                 ['chat', 'Genie Chat'],
@@ -286,7 +294,7 @@ export default function App() {
                   key={key}
                   type="button"
                   onClick={() => setActiveTab(key)}
-                  className={`pb-1 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`pb-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 focus-visible:ring-offset-2 ${
                     activeTab === key
                       ? 'font-medium text-slate-900 border-b-2 border-orange-700'
                       : 'border-b-2 border-transparent text-slate-600 hover:text-slate-900'
@@ -300,101 +308,119 @@ export default function App() {
         </header>
       )}
 
-      <main
-        className={
-          user
-            ? 'mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6'
-            : 'mx-auto flex min-h-screen max-w-md flex-col justify-center px-4 py-10 space-y-6'
-        }
-      >
-        {!user ? (
-          <section className="text-center space-y-2">
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-900">
-              Twiggy Genie
-            </h1>
-            <p className="text-sm text-slate-600">
-              Safe food ordering that enforces your diet, allergens, and budget.
-            </p>
-          </section>
-        ) : (
-          <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-balance">
-              {activeTab === 'chat'
-                ? 'Genie Chat'
-                : activeTab === 'mcp'
-                ? 'MCP'
-                : activeTab === 'commerce'
-                ? 'Commerce'
-                : activeTab === 'eval'
-                ? 'Eval'
-                : 'Profile'}
-            </h1>
-          </section>
-        )}
-
-        {user && token && activeTab === 'chat' && (
-          <GenieChatPanel token={token} user={user} />
-        )}
-
-        {user && token && activeTab === 'mcp' && (
-          <McpPanel token={token} />
-        )}
-
-        {user && token && activeTab === 'commerce' && (
-          <CommercePanel token={token} user={user} />
-        )}
-
-        {user && token && activeTab === 'eval' && (
-          <EvalPanel token={token} />
-        )}
-
-        {(!user || activeTab === 'profile') && (
-        <>
-
-        {actionError && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            {actionError}
-          </div>
-        )}
-
-        <section id="auth" className={user ? 'grid grid-cols-1 gap-6 lg:grid-cols-12 items-start' : 'mx-auto max-w-md'}>
-          {!user ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
-              <div className="flex items-center justify-between gap-4">
-                <h2 className="text-base font-semibold text-slate-900">
-                  {authMode === 'register' ? 'Create account' : 'Sign in'}
+      {!user ? (
+        <main className="mx-auto flex min-h-dvh w-full max-w-[960px] items-center justify-center px-4 py-8 sm:py-12">
+          <div className="flex w-full min-w-0 flex-col items-center justify-center min-[901px]:grid min-[901px]:grid-cols-[minmax(0,1fr)_420px] min-[901px]:items-center min-[901px]:gap-14">
+            <aside className="hidden min-w-0 min-[901px]:flex flex-col justify-center gap-8">
+              <div className="space-y-3">
+                <h2 className="text-4xl font-semibold tracking-tight text-slate-900 leading-tight text-balance">
+                  Safe food ordering, built into every chat.
                 </h2>
-                <div className="inline-flex rounded-lg bg-slate-100 p-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('login');
-                      setAuthError(null);
-                    }}
-                    className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      authMode === 'login'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Sign in
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('register');
-                      setAuthError(null);
-                    }}
-                    className={`rounded-md px-3 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      authMode === 'register'
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Register
-                  </button>
-                </div>
+                <p className="max-w-md text-base leading-relaxed text-slate-600">
+                  Tell Twiggy Genie what you feel like eating. Every dish is checked before it reaches your cart.
+                </p>
               </div>
+
+              <ul className="space-y-5">
+                <li className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange-100 text-orange-700">
+                    <ShieldCheck className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">Allergy-safe</p>
+                    <p className="mt-0.5 text-sm leading-snug text-slate-600">
+                      Enforces your diet, allergens, and chat limits on every dish.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange-100 text-orange-700">
+                    <Check className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">Confirms before ordering</p>
+                    <p className="mt-0.5 text-sm leading-snug text-slate-600">
+                      Previews the bill and asks for confirmation before placing an order.
+                    </p>
+                  </div>
+                </li>
+                <li className="flex items-start gap-3.5">
+                  <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-orange-100 text-orange-700">
+                    <Plug className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">Works over MCP</p>
+                    <p className="mt-0.5 text-sm leading-snug text-slate-600">
+                      Connect your MCP client using a personal bearer token.
+                    </p>
+                  </div>
+                </li>
+              </ul>
+            </aside>
+
+            <section
+              id="auth"
+              aria-label="Account access"
+              className="w-full max-w-[420px] min-w-0 rounded-2xl bg-white p-6 shadow-[0_12px_40px_-12px_rgba(15,23,42,0.12)] ring-1 ring-slate-900/5"
+            >
+              <div className="text-center">
+                <div className="inline-flex items-center justify-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-700 text-white">
+                    <UtensilsCrossed className="h-5 w-5" />
+                  </span>
+                  <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+                    Twiggy Genie
+                  </h1>
+                </div>
+                <p className="mt-2 text-sm text-slate-600">
+                  Order food safely by just chatting
+                </p>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Sign in or register"
+                className="mt-6 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'login'}
+                  onClick={() => {
+                    setAuthMode('login');
+                    setAuthError(null);
+                  }}
+                  className={`min-h-[44px] w-full rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 ${
+                    authMode === 'login'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Sign in
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'register'}
+                  onClick={() => {
+                    setAuthMode('register');
+                    setAuthError(null);
+                  }}
+                  className={`min-h-[44px] w-full rounded-lg px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 ${
+                    authMode === 'register'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Register
+                </button>
+              </div>
+
+              {actionError && (
+                <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800">
+                  {actionError}
+                </div>
+              )}
 
               <form onSubmit={(e) => void handleAuthSubmit(e)} className="mt-5 space-y-4">
                 {authMode === 'register' && (
@@ -409,7 +435,7 @@ export default function App() {
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       placeholder="Soham Kolhe"
-                      className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
+                      className="mt-1.5 block min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
                     />
                   </div>
                 )}
@@ -425,7 +451,7 @@ export default function App() {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="you@example.com"
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
+                    className="mt-1.5 block min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
                   />
                 </div>
 
@@ -441,28 +467,73 @@ export default function App() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={authMode === 'register' ? 'At least 8 characters' : 'Your password'}
-                    className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
+                    className="mt-1.5 block min-h-[48px] w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base text-slate-900 placeholder:text-slate-400 outline-none focus:border-orange-700 focus:ring-2 focus:ring-orange-700/15"
                   />
                 </div>
 
                 {authError && (
-                  <p className="text-sm text-red-700">{authError}</p>
+                  <p role="alert" className="text-sm text-red-700">
+                    {authError}
+                  </p>
                 )}
 
                 <button
                   type="submit"
                   disabled={authBusy}
-                  className="w-full rounded-lg bg-orange-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-orange-800 disabled:opacity-60 transition-colors"
+                  className="min-h-[48px] w-full rounded-xl bg-orange-700 px-4 py-3 text-base font-medium text-white hover:bg-orange-800 disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-700 focus-visible:ring-offset-2"
                 >
                   {authBusy
                     ? 'Please wait...'
                     : authMode === 'register'
-                    ? 'Create account & issue token'
-                    : 'Sign in & issue token'}
+                    ? 'Create account'
+                    : 'Sign in'}
                 </button>
               </form>
-            </div>
-          ) : (
+            </section>
+          </div>
+        </main>
+      ) : (
+      <main className="mx-auto w-full min-w-0 max-w-6xl px-4 py-6 sm:px-6 sm:py-8 space-y-6">
+        <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-balance">
+            {activeTab === 'chat'
+              ? 'Genie Chat'
+              : activeTab === 'mcp'
+              ? 'MCP'
+              : activeTab === 'commerce'
+              ? 'Commerce'
+              : activeTab === 'eval'
+              ? 'Eval'
+              : 'Profile'}
+          </h1>
+        </section>
+
+        {token && activeTab === 'chat' && (
+          <GenieChatPanel token={token} user={user} />
+        )}
+
+        {token && activeTab === 'mcp' && (
+          <McpPanel token={token} />
+        )}
+
+        {token && activeTab === 'commerce' && (
+          <CommercePanel token={token} user={user} />
+        )}
+
+        {token && activeTab === 'eval' && (
+          <EvalPanel token={token} />
+        )}
+
+        {activeTab === 'profile' && (
+        <>
+
+        {actionError && (
+          <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {actionError}
+          </div>
+        )}
+
+        <section id="auth" className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             <div className="lg:col-span-6 rounded-xl border border-slate-200 bg-white p-6">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -620,9 +691,7 @@ export default function App() {
                 </div>
               </form>
             </div>
-          )}
 
-          {user && (
           <div id="tokens" className="min-w-0 lg:col-span-6 rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
             <div>
               <div className="flex items-center gap-2">
@@ -707,11 +776,11 @@ export default function App() {
               </div>
             </>
           </div>
-          )}
         </section>
         </>
         )}
       </main>
+      )}
     </div>
   );
 }
