@@ -22,7 +22,12 @@ import { getCollections } from './db.ts';
 import type { AgentSessionDoc } from './db.ts';
 import { createUserMcpServer } from './mcp.ts';
 
-const AGENT_MODEL = 'gemini-helium';
+const DEFAULT_AGENT_MODEL = 'gemini-helium';
+const FALLBACK_AGENT_MODEL = 'gemini-3.5-flash-lite';
+
+function getPrimaryAgentModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || DEFAULT_AGENT_MODEL;
+}
 const MAX_TOOL_ROUNDS = 8;
 const MAX_HISTORY_ENTRIES = 60;
 
@@ -40,7 +45,10 @@ function getGeminiClient(): GoogleGenAI {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      timeout: 30000,
+    },
   });
 }
 
@@ -165,34 +173,32 @@ export function extractSessionBudget(message: string): number | null {
 
 function isRateLimitOrTransient(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /\b(429|500|502|503|504|RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded|rate.?limit)\b/i.test(msg);
+  return /\b(429|500|502|503|504|RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded|rate.?limit|high\s+demand|temporar|try\s+again\s+later|timeout|timed\s*out|DEADLINE_EXCEEDED)\b/i.test(msg);
+}
+
+const PRIMARY_FALLBACK_TIMEOUT_MS = 12000;
+const STREAM_IDLE_TIMEOUT_MS = 30000;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s.`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function createInteractionWithRetry(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI['interactions']['create']>[0],
-  maxAttempts = 4
-) {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await ai.interactions.create(params);
-    } catch (err) {
-      lastErr = err;
-      if (attempt < maxAttempts - 1 && isRateLimitOrTransient(err)) {
-        const delayMs = 1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 400);
-        await sleep(delayMs);
-        continue;
-      }
-      throw err;
-    }
-  }
-  throw lastErr;
-}
 
 function buildSystemInstruction(user: SafeUser, sessionBudget: number | null): string {
   const { profile } = user;
@@ -527,6 +533,12 @@ export function createAgentRouter(): express.Router {
     res.flushHeaders?.();
 
     let cleanupMcp: (() => Promise<void>) | null = null;
+    let clientDisconnected = false;
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientDisconnected = true;
+      }
+    });
 
     try {
       const session = await loadOrCreateSession(user.id, parsed.data.session_id, userMessage);
@@ -581,37 +593,201 @@ export function createAgentRouter(): express.Router {
       let totalInputTokens = 0;
       let totalOutputTokens = 0;
 
+      const modelsUsed = new Set<string>();
+      let skipPrimaryThisTurn = false;
+
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const stream = (await createInteractionWithRetry(ai, {
-          model: AGENT_MODEL,
-          input: workingHistory as never,
-          system_instruction: systemInstruction,
-          tools: geminiTools as never,
-          stream: true,
-          store: false,
-        })) as AsyncIterable<{
-          event_type: string;
-          delta?: { type?: string; text?: string };
-          interaction?: {
-            steps?: unknown[];
-            usage?: { total_input_tokens?: number; total_output_tokens?: number };
-          };
-        }>;
+        if (clientDisconnected) break;
+        const primaryModel = getPrimaryAgentModel();
+        const candidateModels =
+          primaryModel === FALLBACK_AGENT_MODEL || skipPrimaryThisTurn
+            ? [FALLBACK_AGENT_MODEL]
+            : [primaryModel, FALLBACK_AGENT_MODEL];
 
-        let roundSteps: unknown[] = [];
+        let completedSteps: unknown[] = [];
+        const stepsByIndex = new Map<number, Record<string, unknown>>();
+        const argBuffers = new Map<number, string>();
         let roundText = '';
+        let roundUsageIn = 0;
+        let roundUsageOut = 0;
+        let lastRoundErr: unknown = null;
+        let roundSucceeded = false;
 
-        for await (const event of stream) {
-          if (event.event_type === 'step.delta' && event.delta?.type === 'text' && event.delta.text) {
-            roundText += event.delta.text;
-            fullText += event.delta.text;
-            sendSse(res, 'text_delta', { text: event.delta.text });
-          } else if (event.event_type === 'interaction.completed') {
-            roundSteps = Array.isArray(event.interaction?.steps) ? event.interaction.steps : [];
-            const usage = event.interaction?.usage;
-            if (usage) {
-              if (typeof usage.total_input_tokens === 'number') totalInputTokens += usage.total_input_tokens;
-              if (typeof usage.total_output_tokens === 'number') totalOutputTokens += usage.total_output_tokens;
+        for (let mIdx = 0; mIdx < candidateModels.length && !roundSucceeded; mIdx++) {
+          if (clientDisconnected) break;
+          const modelName = candidateModels[mIdx];
+          const hasFallback = mIdx < candidateModels.length - 1;
+          const maxAttempts = hasFallback ? 1 : 2;
+          const requestTimeoutMs = hasFallback ? PRIMARY_FALLBACK_TIMEOUT_MS : STREAM_IDLE_TIMEOUT_MS;
+
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            if (clientDisconnected) break;
+            if (attempt > 0) {
+              const delayMs = 1200 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 300);
+              await sleep(delayMs);
+            }
+
+            completedSteps = [];
+            stepsByIndex.clear();
+            argBuffers.clear();
+            roundUsageIn = 0;
+            roundUsageOut = 0;
+            let sawCompletedUsage = false;
+            const sawEventTypes = new Set<string>();
+            let emittedRoundText = '';
+
+            try {
+              const stream = (await withTimeout(
+                ai.interactions.create({
+                  model: modelName,
+                  input: workingHistory as never,
+                  system_instruction: systemInstruction,
+                  tools: geminiTools as never,
+                  generation_config: { thinking_level: 'low' } as never,
+                  stream: true,
+                  store: false,
+                }),
+                requestTimeoutMs,
+                `Gemini (${modelName}) request`
+              )) as AsyncIterable<{
+                event_type: string;
+                index?: number;
+                step?: Record<string, unknown>;
+                delta?: { type?: string; text?: string; arguments?: string; signature?: string };
+                step_usage?: { total_input_tokens?: number; total_output_tokens?: number };
+                usage?: { total_input_tokens?: number; total_output_tokens?: number };
+                error?: { message?: string; code?: string | number };
+                interaction?: {
+                  status?: string;
+                  steps?: unknown[];
+                  usage?: { total_input_tokens?: number; total_output_tokens?: number };
+                  error?: { message?: string; code?: string | number };
+                };
+              }>;
+
+              const iterator = stream[Symbol.asyncIterator]();
+              while (true) {
+                if (clientDisconnected) break;
+                const chunkTimeoutMs = sawEventTypes.size === 0 ? requestTimeoutMs : STREAM_IDLE_TIMEOUT_MS;
+                const nextChunk = await withTimeout(
+                  iterator.next(),
+                  chunkTimeoutMs,
+                  `Gemini (${modelName}) stream`
+                );
+                if (nextChunk.done) break;
+                const event = nextChunk.value;
+                sawEventTypes.add(event.event_type);
+
+                if (event.event_type === 'step.start' && typeof event.index === 'number' && event.step) {
+                  stepsByIndex.set(event.index, { ...event.step });
+                } else if (event.event_type === 'step.delta') {
+                  const idx = typeof event.index === 'number' ? event.index : -1;
+                  const delta = event.delta;
+                  if (delta?.type === 'text' && delta.text) {
+                    emittedRoundText += delta.text;
+                    roundText += delta.text;
+                    fullText += delta.text;
+                    sendSse(res, 'text_delta', { text: delta.text });
+                    if (idx >= 0) {
+                      const existing = stepsByIndex.get(idx) ?? { type: 'model_output', content: [] };
+                      const content = Array.isArray(existing.content) ? [...existing.content] : [];
+                      const last = content[content.length - 1] as { type?: string; text?: string } | undefined;
+                      if (last && last.type === 'text') {
+                        content[content.length - 1] = { type: 'text', text: `${last.text ?? ''}${delta.text}` };
+                      } else {
+                        content.push({ type: 'text', text: delta.text });
+                      }
+                      stepsByIndex.set(idx, { ...existing, content });
+                    }
+                  } else if (delta?.type === 'arguments_delta' && typeof delta.arguments === 'string' && idx >= 0) {
+                    argBuffers.set(idx, `${argBuffers.get(idx) ?? ''}${delta.arguments}`);
+                  } else if (delta?.type === 'thought_signature' && delta.signature && idx >= 0) {
+                    const existing = stepsByIndex.get(idx) ?? { type: 'thought' };
+                    stepsByIndex.set(idx, { ...existing, signature: delta.signature });
+                  }
+                } else if (event.event_type === 'step.stop') {
+                  const u = event.step_usage ?? event.usage;
+                  if (u && !sawCompletedUsage) {
+                    if (typeof u.total_input_tokens === 'number') roundUsageIn += u.total_input_tokens;
+                    if (typeof u.total_output_tokens === 'number') roundUsageOut += u.total_output_tokens;
+                  }
+                } else if (event.event_type === 'interaction.completed') {
+                  completedSteps = Array.isArray(event.interaction?.steps) ? event.interaction.steps : [];
+                  const usage = event.interaction?.usage;
+                  if (usage) {
+                    sawCompletedUsage = true;
+                    roundUsageIn = typeof usage.total_input_tokens === 'number' ? usage.total_input_tokens : roundUsageIn;
+                    roundUsageOut = typeof usage.total_output_tokens === 'number' ? usage.total_output_tokens : roundUsageOut;
+                  }
+                } else if (event.event_type === 'interaction.failed' || event.event_type === 'error') {
+                  const msg =
+                    event.error?.message ??
+                    event.interaction?.error?.message ??
+                    `Gemini interaction failed (${event.event_type}).`;
+                  throw new Error(msg);
+                }
+              }
+
+              if (!emittedRoundText && completedSteps.length === 0 && stepsByIndex.size === 0) {
+                console.warn('[Genie Agent] Empty round from', modelName, 'events:', [...sawEventTypes]);
+              }
+
+              modelsUsed.add(modelName);
+              roundSucceeded = true;
+              break;
+            } catch (streamErr) {
+              lastRoundErr = streamErr;
+              // Do not retry/fallback if we already streamed partial text to the client
+              if (emittedRoundText.length > 0 || !isRateLimitOrTransient(streamErr)) {
+                throw streamErr;
+              }
+              if (hasFallback) {
+                skipPrimaryThisTurn = true;
+              }
+              console.warn(`[Genie Agent] ${modelName} transient failure (attempt ${attempt + 1}/${maxAttempts}):`, streamErr instanceof Error ? streamErr.message : streamErr);
+            }
+          }
+        }
+
+        if (!roundSucceeded) {
+          throw lastRoundErr ?? new Error('Gemini request failed after retries.');
+        }
+
+        totalInputTokens += roundUsageIn;
+        totalOutputTokens += roundUsageOut;
+
+        // Prefer completedSteps if present; otherwise assemble from step.start/step.delta
+        let roundSteps: unknown[] = completedSteps;
+        if (roundSteps.length === 0 && stepsByIndex.size > 0) {
+          roundSteps = [...stepsByIndex.entries()]
+            .sort(([a], [b]) => a - b)
+            .map(([idx, stepObj]) => {
+              if (stepObj.type === 'function_call') {
+                const buffered = argBuffers.get(idx);
+                if (buffered && buffered.trim()) {
+                  try {
+                    return { ...stepObj, arguments: JSON.parse(buffered) };
+                  } catch {
+                    return stepObj;
+                  }
+                }
+              }
+              return stepObj;
+            });
+        }
+
+        // Also capture any text inside assembled model_output steps if no text_delta arrived
+        if (!roundText && roundSteps.length > 0) {
+          for (const st of roundSteps) {
+            const s = st as { type?: string; content?: Array<{ type?: string; text?: string }> };
+            if (s?.type === 'model_output' && Array.isArray(s.content)) {
+              for (const block of s.content) {
+                if (block?.type === 'text' && block.text) {
+                  roundText += block.text;
+                  fullText += block.text;
+                  sendSse(res, 'text_delta', { text: block.text });
+                }
+              }
             }
           }
         }
@@ -935,6 +1111,7 @@ export function createAgentRouter(): express.Router {
           input_tokens: totalInputTokens,
           output_tokens: totalOutputTokens,
           tool_calls: collectedToolCalls.length,
+          models_used: [...modelsUsed],
         },
       });
     } catch (err) {

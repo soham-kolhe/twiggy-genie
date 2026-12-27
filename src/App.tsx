@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import CommercePanel from './CommercePanel.tsx';
+import EvalPanel from './EvalPanel.tsx';
 import GenieChatPanel from './GenieChatPanel.tsx';
 import McpPanel from './McpPanel.tsx';
 import {
@@ -31,13 +32,13 @@ const BUILD_STEPS = [
   { id: 1, label: 'Auth + Seed', status: 'Done' },
   { id: 2, label: 'Commerce API', status: 'Done' },
   { id: 3, label: 'MCP (/mcp)', status: 'Done' },
-  { id: 4, label: 'Agent + UI', status: 'Ready to test' },
-  { id: 5, label: 'Eval Script', status: 'Next' },
-  { id: 6, label: 'Docs', status: 'Pending' },
+  { id: 4, label: 'Agent + UI', status: 'Done' },
+  { id: 5, label: 'Eval Runner', status: 'Ready' },
+  { id: 6, label: 'Docs', status: 'Done' },
 ] as const;
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<'chat' | 'mcp' | 'commerce' | 'auth'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'mcp' | 'commerce' | 'eval' | 'auth'>('chat');
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState<string | null>(null);
@@ -354,6 +355,17 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('eval')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'eval'
+                  ? 'font-medium text-slate-900 underline underline-offset-8 decoration-orange-700 decoration-2'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Eval
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('auth')}
               className={`transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'auth'
@@ -444,6 +456,10 @@ export default function App() {
 
         {user && token && activeTab === 'commerce' && (
           <CommercePanel token={token} user={user} />
+        )}
+
+        {user && token && activeTab === 'eval' && (
+          <EvalPanel token={token} />
         )}
 
         {(!user || activeTab === 'auth') && (

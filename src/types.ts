@@ -314,3 +314,79 @@ export interface AgentSessionDetail {
   updated_at: string;
 }
 
+export type EvalRunStatus =
+  | 'in_progress'
+  | 'paused'
+  | 'completed'
+  | 'aborted_missing_gemini_key';
+
+export interface EvalCaseResult {
+  id: number;
+  city: string;
+  diet: string;
+  allergens: string[];
+  budget: number | null;
+  text: string;
+  expect: IntentDoc['expect'];
+  passed: boolean;
+  checks: Record<string, boolean>;
+  constraint_violations: string[];
+  tool_call_count: number;
+  tool_names: string[];
+  blocked_tool_calls: number;
+  cart_total: number;
+  cart_items: number;
+  cart_restaurants: number;
+  input_tokens: number;
+  output_tokens: number;
+  models_used: string[];
+  estimated_cost_usd: number;
+  latency_ms: number;
+  retries: number;
+  error: string | null;
+  reply_excerpt: string;
+}
+
+export interface EvalSummary {
+  total_intents: number;
+  passed: number;
+  failed: number;
+  task_success_rate_pct: number;
+  constraint_violations: number;
+  avg_tool_calls: number;
+  avg_latency_ms: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_estimated_cost_usd: number;
+  total_retries: number;
+}
+
+export interface EvalReport {
+  generated_at: string;
+  base_url: string;
+  model: string;
+  status: EvalRunStatus | 'completed' | 'aborted_missing_gemini_key';
+  pricing_estimate_usd_per_1m: {
+    input: number;
+    output: number;
+    note: string;
+  };
+  summary: EvalSummary;
+  results: EvalCaseResult[];
+}
+
+export interface EvalRunSummaryItem {
+  run_id: string;
+  status: EvalRunStatus;
+  model: string;
+  target_count: number;
+  completed_count: number;
+  delay_ms: number;
+  summary: EvalSummary;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvalRunView extends EvalRunSummaryItem {
+  results: EvalCaseResult[];
+}

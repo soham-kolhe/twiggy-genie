@@ -2,10 +2,9 @@
 
 A full-stack safe food-ordering platform built with a single **Node.js + TypeScript** server (Express + Vite + React), **MongoDB Atlas**, a **remote MCP server** at `/mcp` (official `@modelcontextprotocol/sdk`, Streamable HTTP, per-user bearer auth), and a **streaming Gemini chat agent** (`gemini-helium` via `@google/genai`) calling the exact same 8 MCP tools.
 
-## Live URLs
+## Live URL
 
-- **Shared App URL:** https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app
-- **Development App URL:** https://ais-dev-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app
+- **Live App URL:** https://twiggy-genie-6420.ai.studio
 
 ## Required Secrets (Environment Variables)
 
@@ -16,6 +15,7 @@ Set these in **Settings > Secrets** (never commit secrets to code):
 | `MONGODB_URI` | Yes | MongoDB Atlas connection string |
 | `MONGODB_DB_NAME` | No | Database name (defaults to `twiggy_genie`) |
 | `GEMINI_API_KEY` | Yes (for Genie Chat & Eval) | Server-side Gemini API key for `@google/genai` |
+| `GEMINI_MODEL` | No | Gemini model override (defaults to `gemini-helium`, a free-tier Flash model with tool calling) |
 
 On startup, the server connects to MongoDB Atlas and automatically seeds `restaurants.json` (120 restaurants), `dishes.json` (3,000 dishes), and `intents.json` (40 eval intents) when collections are empty.
 
@@ -24,7 +24,7 @@ On startup, the server connects to MongoDB Atlas and automatically seeds `restau
 ### Option 1: Unauthenticated eval token (no login required)
 
 ```bash
-curl -sS -X POST https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app/api/eval/token \
+curl -sS -X POST https://twiggy-genie-6420.ai.studio/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{
     "diet": "veg",
@@ -54,7 +54,7 @@ Open the app, go to **Auth & Seed**, register an account (or sign in), set your 
 
 ## Remote MCP Server Setup (`/mcp`)
 
-- **Endpoint:** `https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app/mcp`
+- **Endpoint:** `https://twiggy-genie-6420.ai.studio/mcp`
 - **Transport:** Stateless Streamable HTTP (`POST`) using `@modelcontextprotocol/sdk`
 - **Auth:** `Authorization: Bearer <token>` on every request (`401` if missing/invalid)
 - **Required header:** `Accept: application/json, text/event-stream`
@@ -75,7 +75,7 @@ Each tool has typed Zod input and output schemas and enforces user-scoped safety
 ### Example `curl` Tool Call
 
 ```bash
-curl -sS -X POST https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app/mcp \
+curl -sS -X POST https://twiggy-genie-6420.ai.studio/mcp \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -92,7 +92,7 @@ curl -sS -X POST https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.
 
 ### Connecting MCP Inspector or Compatible Clients
 
-- URL: `https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app/mcp`
+- URL: `https://twiggy-genie-6420.ai.studio/mcp`
 - Transport: **Streamable HTTP**
 - Header: `Authorization: Bearer <token>`
 
@@ -113,7 +113,7 @@ Run end-to-end evaluations against `intents.json` (40 cases, default `--limit 26
 ```bash
 npm run eval
 # Or customize target / count / pacing / output file:
-npx tsx scripts/eval.ts --base-url https://ais-pre-fcsgxybipciqyv5adun5kh-970072511985.asia-east1.run.app --limit 40 --delay-ms 2000 --out eval-results.json
+npx tsx scripts/eval.ts --base-url https://twiggy-genie-6420.ai.studio --limit 40 --delay-ms 2000 --out eval-results.json
 ```
 
 It reports:

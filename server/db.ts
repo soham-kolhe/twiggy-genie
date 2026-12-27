@@ -4,6 +4,9 @@ import type {
   AgentMessageView,
   AgentPendingPreview,
   DishDoc,
+  EvalCaseResult,
+  EvalRunStatus,
+  EvalSummary,
   IntentDoc,
   OrderStatus,
   RestaurantDoc,
@@ -104,6 +107,19 @@ export interface AgentSessionDoc {
   updated_at: Date;
 }
 
+export interface EvalRunDoc {
+  run_id: string;
+  user_id: string;
+  status: EvalRunStatus;
+  model: string;
+  target_count: number;
+  delay_ms: number;
+  results: EvalCaseResult[];
+  summary: EvalSummary;
+  created_at: Date;
+  updated_at: Date;
+}
+
 export interface Collections {
   restaurants: Collection<RestaurantDoc>;
   dishes: Collection<DishDoc>;
@@ -114,6 +130,7 @@ export interface Collections {
   confirmations: Collection<ConfirmationDoc>;
   orders: Collection<OrderDoc>;
   agent_sessions: Collection<AgentSessionDoc>;
+  eval_runs: Collection<EvalRunDoc>;
 }
 
 const DEFAULT_DB_NAME = 'twiggy_genie';
@@ -162,6 +179,8 @@ async function ensureIndexes(db: Db): Promise<void> {
     db.collection<OrderDoc>('orders').createIndex({ user_id: 1, created_at: -1 }),
     db.collection<AgentSessionDoc>('agent_sessions').createIndex({ session_id: 1 }, { unique: true }),
     db.collection<AgentSessionDoc>('agent_sessions').createIndex({ user_id: 1, updated_at: -1 }),
+    db.collection<EvalRunDoc>('eval_runs').createIndex({ run_id: 1 }, { unique: true }),
+    db.collection<EvalRunDoc>('eval_runs').createIndex({ user_id: 1, updated_at: -1 }),
   ]);
 }
 
@@ -218,6 +237,7 @@ export async function getCollections(): Promise<Collections> {
     confirmations: db.collection<ConfirmationDoc>('confirmations'),
     orders: db.collection<OrderDoc>('orders'),
     agent_sessions: db.collection<AgentSessionDoc>('agent_sessions'),
+    eval_runs: db.collection<EvalRunDoc>('eval_runs'),
   };
 }
 

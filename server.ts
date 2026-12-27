@@ -11,6 +11,7 @@ import {
 import type { AuthenticatedRequest } from './server/auth.ts';
 import { createAgentRouter } from './server/agent.ts';
 import { createCommerceRouter } from './server/commerceRoutes.ts';
+import { createEvalRunsRouter } from './server/evalRoutes.ts';
 import {
   connectMongo,
   getCollectionCounts,
@@ -74,6 +75,7 @@ app.post('/api/eval/token', async (req, res) => {
 app.use('/api/auth', createAuthRouter());
 app.use('/api/commerce', createCommerceRouter());
 app.use('/api/agent', createAgentRouter());
+app.use('/api/eval-runs', createEvalRunsRouter());
 
 app.all('/mcp', (req, res) => {
   void handleMcpRequest(req, res);
