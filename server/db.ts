@@ -101,6 +101,8 @@ export interface AgentSessionDoc {
   messages: AgentMessageView[];
   pending_preview: AgentPendingPreview | null;
   session_budget?: number | null;
+  session_diet?: import('../src/types.ts').DietType | null;
+  session_allergens?: string[];
   // Saved conversation transcript for stateless step replay
   model_history: unknown[];
   created_at: Date;

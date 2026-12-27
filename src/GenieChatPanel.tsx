@@ -21,6 +21,7 @@ import type {
   AgentSessionSummary,
   AgentToolCallRecord,
   CartView,
+  DietType,
   SafeUser,
 } from './types.ts';
 
@@ -158,6 +159,8 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
   const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessionBudget, setSessionBudget] = useState<number | null>(null);
+  const [sessionDiet, setSessionDiet] = useState<DietType | null>(null);
+  const [sessionAllergens, setSessionAllergens] = useState<string[]>([]);
   const [messages, setMessages] = useState<AgentMessageView[]>([]);
   const [pendingPreview, setPendingPreview] = useState<AgentPendingPreview | null>(null);
 
@@ -218,6 +221,8 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
         const data = (await res.json()) as AgentSessionDetail;
         setSessionId(data.session_id);
         setSessionBudget(data.session_budget ?? null);
+        setSessionDiet(data.session_diet ?? null);
+        setSessionAllergens(data.session_allergens ?? []);
         setMessages(data.messages);
         setPendingPreview(data.pending_preview);
       } catch {
@@ -236,6 +241,8 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
     if (streaming) return;
     setSessionId(null);
     setSessionBudget(null);
+    setSessionDiet(null);
+    setSessionAllergens([]);
     setMessages([]);
     setPendingPreview(null);
     setStreamText('');
@@ -368,9 +375,16 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
           }
 
           if (eventName === 'session') {
-            const p = payload as { session_id: string; session_budget?: number | null };
+            const p = payload as {
+              session_id: string;
+              session_budget?: number | null;
+              session_diet?: DietType | null;
+              session_allergens?: string[];
+            };
             setSessionId(p.session_id);
             if (p.session_budget !== undefined) setSessionBudget(p.session_budget);
+            if (p.session_diet !== undefined) setSessionDiet(p.session_diet);
+            if (p.session_allergens !== undefined) setSessionAllergens(p.session_allergens);
           } else if (eventName === 'text_delta') {
             const p = payload as { text: string };
             setStreamText((prev) => prev + p.text);
@@ -410,12 +424,16 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
             const p = payload as {
               session_id: string;
               session_budget?: number | null;
+              session_diet?: DietType | null;
+              session_allergens?: string[];
               message: AgentMessageView;
               pending_preview: AgentPendingPreview | null;
               cart: CartView | null;
             };
             setSessionId(p.session_id);
             if (p.session_budget !== undefined) setSessionBudget(p.session_budget);
+            if (p.session_diet !== undefined) setSessionDiet(p.session_diet);
+            if (p.session_allergens !== undefined) setSessionAllergens(p.session_allergens);
             setMessages((prev) => [...prev, p.message]);
             setPendingPreview(p.pending_preview);
             if (p.cart) setCart(p.cart);
@@ -655,18 +673,37 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
 
         {/* Active Safety & ETA Origin Context */}
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs text-slate-700 space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Diet</span>
-            <span className="font-medium text-slate-900 capitalize">{user.profile.diet}</span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-slate-500">Allergens</span>
-            <span className="font-medium text-slate-900 text-right">
-              {user.profile.allergens.length > 0
-                ? user.profile.allergens.map((a) => a.replace('_', ' ')).join(', ')
-                : 'None'}
-            </span>
-          </div>
+          {(() => {
+            const dietRank: Record<DietType, number> = {
+              nonveg: 0,
+              eggetarian: 1,
+              veg: 2,
+              jain: 3,
+            };
+            const effectiveDiet: DietType =
+              sessionDiet && dietRank[sessionDiet] > dietRank[user.profile.diet]
+                ? sessionDiet
+                : user.profile.diet;
+            const effectiveAllergens = [
+              ...new Set([...user.profile.allergens, ...sessionAllergens]),
+            ];
+            return (
+              <>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Diet</span>
+                  <span className="font-medium text-slate-900 capitalize">{effectiveDiet}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Allergens</span>
+                  <span className="font-medium text-slate-900 text-right">
+                    {effectiveAllergens.length > 0
+                      ? effectiveAllergens.map((a) => a.replace('_', ' ')).join(', ')
+                      : 'None'}
+                  </span>
+                </div>
+              </>
+            );
+          })()}
           <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-200/80">
             <span className="inline-flex items-center gap-1 text-slate-500">
               <MapPin className="h-3 w-3" />
@@ -678,6 +715,20 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
                 : `${user.profile.city} center`}
             </span>
           </div>
+          {sessionDiet && (
+            <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-200/80">
+              <span className="text-slate-500">Chat diet</span>
+              <span className="font-medium text-orange-800 capitalize">{sessionDiet}</span>
+            </div>
+          )}
+          {sessionAllergens.length > 0 && (
+            <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-200/80">
+              <span className="text-slate-500">Chat allergens</span>
+              <span className="font-medium text-orange-800 text-right">
+                {sessionAllergens.map((a) => a.replace('_', ' ')).join(', ')}
+              </span>
+            </div>
+          )}
           {sessionBudget !== null && (
             <div className="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-200/80">
               <span className="text-slate-500">Chat budget limit</span>

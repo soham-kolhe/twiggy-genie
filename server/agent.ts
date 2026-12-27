@@ -12,12 +12,13 @@ import type {
   AgentSessionSummary,
   AgentToolCallRecord,
   CartView,
+  DietType,
   PrepareOrderResponse,
   SafeUser,
 } from '../src/types.ts';
 import { requireAuth } from './auth.ts';
 import type { AuthenticatedRequest } from './auth.ts';
-import { getCart, getDishById, HIGH_VALUE_THRESHOLD } from './commerce.ts';
+import { evaluateDishSafety, getCart, getDishById, HIGH_VALUE_THRESHOLD } from './commerce.ts';
 import { getCollections } from './db.ts';
 import type { AgentSessionDoc } from './db.ts';
 import { createUserMcpServer } from './mcp.ts';
@@ -171,6 +172,90 @@ export function extractSessionBudget(message: string): number | null {
   return amount;
 }
 
+const DIET_STRICTNESS: Record<DietType, number> = {
+  nonveg: 0,
+  eggetarian: 1,
+  veg: 2,
+  jain: 3,
+};
+
+export function mergeStrictestDiet(a: DietType | null | undefined, b: DietType | null | undefined): DietType | null {
+  if (!a && !b) return null;
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return DIET_STRICTNESS[b] > DIET_STRICTNESS[a] ? b : a;
+}
+
+export function extractSessionDiet(message: string): DietType | null {
+  const text = message.toLowerCase();
+  if (
+    /\b(?:i'?m|i am|im|we are|we'?re|strictly|only|keep it|make it|eat|prefer|switch to|change to|want|need)\s+(?:a\s+)?jain\b/.test(text) ||
+    /\b(?:jain\s+(?:only|diet|food|meal|meals|dish|dishes)|strict\s+jain)\b/.test(text)
+  ) {
+    return 'jain';
+  }
+  if (
+    /\b(?:vegetarian|pure\s+veg|veg\s+only|strictly\s+veg|no\s+meat|no\s+non[- ]?veg)\b/.test(text) ||
+    /(?<!non[- ])\b(?:i'?m|i am|im|we are|we'?re|strictly|only|keep it|make it|eat|prefer|switch to|change to|want|need)\s+(?:a\s+)?(?:pure\s+)?veg\b/.test(text)
+  ) {
+    return 'veg';
+  }
+  if (/\b(?:eggetarian|ovo[- ]?vegetarian|egg[- ]?only)\b/.test(text)) {
+    return 'eggetarian';
+  }
+  if (/\b(?:i'?m|i am|im)\s+non[- ]?veg\b/.test(text)) {
+    return 'nonveg';
+  }
+  return null;
+}
+
+const ALLERGEN_PATTERNS: Array<{ code: string; terms: string }> = [
+  { code: 'peanut', terms: 'peanuts?|groundnuts?' },
+  { code: 'tree_nut', terms: 'tree[-_ ]?nuts?|nuts|cashews?|almonds?|walnuts?|pistachios?' },
+  { code: 'gluten', terms: 'gluten|wheat' },
+  { code: 'soy', terms: 'soya|soybeans?|soy' },
+  { code: 'dairy', terms: 'dairy|milk|lactose' },
+  { code: 'egg', terms: 'eggs?' },
+  { code: 'shellfish', terms: 'shellfish|shrimp|prawns?|crab|lobster' },
+];
+
+export function extractSessionAllergens(message: string): string[] {
+  const found = new Set<string>();
+  const lower = message.toLowerCase();
+  const clauseRe =
+    /\b(?:no|without|allergic\s+to|allergy\s+to|avoid|exclude|skip|free\s+of|can'?t\s+(?:eat|have)|cannot\s+(?:eat|have)|don'?t\s+(?:eat|have|want)|do\s+not\s+(?:eat|have|want)|intolerant\s+to)\s+([^.!?\n;]+)/gi;
+  const clauses: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = clauseRe.exec(lower)) !== null) {
+    clauses.push(match[1]);
+  }
+  for (const { code, terms } of ALLERGEN_PATTERNS) {
+    const termRe = new RegExp(`\\b(?:${terms})\\b`, 'i');
+    const suffixRe = new RegExp(`\\b(?:${terms})[- ]?free\\b`, 'i');
+    if (clauses.some((clause) => termRe.test(clause)) || suffixRe.test(lower)) {
+      found.add(code);
+    }
+  }
+  return [...found];
+}
+
+function buildEffectiveUser(
+  user: SafeUser,
+  sessionDiet: DietType | null,
+  sessionAllergens: string[]
+): SafeUser {
+  const effectiveDiet = mergeStrictestDiet(user.profile.diet, sessionDiet) ?? user.profile.diet;
+  const effectiveAllergens = [...new Set([...user.profile.allergens, ...sessionAllergens])];
+  return {
+    ...user,
+    profile: {
+      ...user.profile,
+      diet: effectiveDiet,
+      allergens: effectiveAllergens,
+    },
+  };
+}
+
 function isRateLimitOrTransient(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /\b(429|500|502|503|504|RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded|rate.?limit|high\s+demand|temporar|try\s+again\s+later|timeout|timed\s*out|DEADLINE_EXCEEDED)\b/i.test(msg);
@@ -200,9 +285,16 @@ async function sleep(ms: number): Promise<void> {
 }
 
 
-function buildSystemInstruction(user: SafeUser, sessionBudget: number | null): string {
+function buildSystemInstruction(
+  user: SafeUser,
+  sessionBudget: number | null,
+  sessionDiet: DietType | null,
+  sessionAllergens: string[]
+): string {
   const { profile } = user;
   const allergenList = profile.allergens.length > 0 ? profile.allergens.join(', ') : 'none';
+  const sessionAllergenList = sessionAllergens.length > 0 ? sessionAllergens.join(', ') : 'none stated in this chat';
+  const sessionDietText = sessionDiet ? `${sessionDiet} (merged with profile — strictest enforced)` : 'none stated in this chat';
   const budgetText = profile.budget !== null ? `₹${profile.budget}` : 'not set';
   const sessionBudgetText =
     sessionBudget !== null
@@ -219,8 +311,10 @@ function buildSystemInstruction(user: SafeUser, sessionBudget: number | null): s
     '',
     'USER SAFETY PROFILE (enforced by server):',
     `- Name: ${user.name}`,
-    `- Diet: ${profile.diet} (veg / jain / eggetarian / nonveg)`,
-    `- Blocked allergens: ${allergenList}`,
+    `- Effective diet: ${profile.diet} (veg / jain / eggetarian / nonveg)`,
+    `- Chat-stated diet: ${sessionDietText}`,
+    `- Effective blocked allergens: ${allergenList}`,
+    `- Chat-stated allergens: ${sessionAllergenList}`,
     `- City: ${profile.city}`,
     `- Profile budget: ${budgetText}`,
     `- Session spend limit: ${sessionBudgetText}`,
@@ -367,6 +461,8 @@ function toSessionDetail(doc: AgentSessionDoc): AgentSessionDetail {
     messages: doc.messages,
     pending_preview: doc.pending_preview,
     session_budget: doc.session_budget ?? null,
+    session_diet: doc.session_diet ?? null,
+    session_allergens: doc.session_allergens ?? [],
     updated_at: doc.updated_at.toISOString(),
   };
 }
@@ -415,6 +511,8 @@ async function loadOrCreateSession(
     messages: [],
     pending_preview: null,
     session_budget: null,
+    session_diet: null,
+    session_allergens: [],
     model_history: [],
     created_at: now,
     updated_at: now,
@@ -454,6 +552,8 @@ export function createAgentRouter(): express.Router {
         messages: [],
         pending_preview: null,
         session_budget: null,
+        session_diet: null,
+        session_allergens: [],
         model_history: [],
         created_at: now,
         updated_at: now,
@@ -546,6 +646,13 @@ export function createAgentRouter(): express.Router {
       let pendingPreview: AgentPendingPreview | null = session.pending_preview;
       const detectedBudget = extractSessionBudget(userMessage);
       const sessionBudget: number | null = detectedBudget ?? session.session_budget ?? null;
+      const detectedDiet = extractSessionDiet(userMessage);
+      const sessionDiet: DietType | null = mergeStrictestDiet(session.session_diet ?? null, detectedDiet);
+      const detectedAllergens = extractSessionAllergens(userMessage);
+      const sessionAllergens: string[] = [
+        ...new Set([...(session.session_allergens ?? []), ...detectedAllergens]),
+      ];
+      const effectiveUser = buildEffectiveUser(user, sessionDiet, sessionAllergens);
       const nowIso = new Date().toISOString();
 
       const nextTitle =
@@ -567,9 +674,11 @@ export function createAgentRouter(): express.Router {
         session_id: session.session_id,
         title: nextTitle,
         session_budget: sessionBudget,
+        session_diet: sessionDiet,
+        session_allergens: sessionAllergens,
       });
 
-      const { client: mcpClient, cleanup } = await createInMemoryMcpClient(user);
+      const { client: mcpClient, cleanup } = await createInMemoryMcpClient(effectiveUser);
       cleanupMcp = cleanup;
 
       // Derive tool declarations directly from the real MCP server
@@ -581,7 +690,12 @@ export function createAgentRouter(): express.Router {
         parameters: sanitizeJsonSchema(t.inputSchema),
       }));
 
-      const systemInstruction = buildSystemInstruction(user, sessionBudget);
+      const systemInstruction = buildSystemInstruction(
+        effectiveUser,
+        sessionBudget,
+        sessionDiet,
+        sessionAllergens
+      );
       const workingHistory: unknown[] = [
         ...(Array.isArray(session.model_history) ? session.model_history : []),
         { type: 'user_input', content: [{ type: 'text', text: userMessage }] },
@@ -824,8 +938,8 @@ export function createAgentRouter(): express.Router {
               ? call.arguments
               : {};
 
-          // Server-side session spend limit gate on add_to_cart
-          if (call.name === 'add_to_cart' && sessionBudget !== null) {
+          // Server-side session diet, allergen, and spend-limit gate on add_to_cart
+          if (call.name === 'add_to_cart') {
             const dishId = typeof callArgs.dish_id === 'string' ? callArgs.dish_id.trim() : '';
             const qty = typeof callArgs.quantity === 'number' && Number.isFinite(callArgs.quantity)
               ? Math.max(1, Math.floor(callArgs.quantity))
@@ -833,11 +947,44 @@ export function createAgentRouter(): express.Router {
             if (dishId) {
               try {
                 const [dish, currentCart] = await Promise.all([
-                  getDishById(user, dishId),
-                  getCart(user),
+                  getDishById(effectiveUser, dishId),
+                  getCart(effectiveUser),
                 ]);
+                const { restaurants } = await getCollections();
+                const restaurant = (await restaurants.findOne({ id: dish.restaurant_id })) ?? undefined;
+                const safety = evaluateDishSafety(dish, restaurant, effectiveUser.profile);
+                if (!safety.is_safe) {
+                  const blockedPayload = {
+                    ok: false,
+                    blocked: true,
+                    code: 'SESSION_SAFETY_BLOCKED',
+                    effective_diet: effectiveUser.profile.diet,
+                    effective_allergens: effectiveUser.profile.allergens,
+                    reasons: safety.blocked_reasons,
+                    error: `Blocked in server code: ${dish.name} violates your active safety rules — ${safety.blocked_reasons.join(' ')}`,
+                  };
+                  const record: AgentToolCallRecord = {
+                    id: call.id,
+                    name: call.name,
+                    arguments: callArgs,
+                    is_error: true,
+                    blocked: true,
+                    summary: blockedPayload.error,
+                    result: blockedPayload,
+                  };
+                  collectedToolCalls.push(record);
+                  sendSse(res, 'tool_call', { id: call.id, name: call.name, arguments: callArgs, blocked: true });
+                  sendSse(res, 'tool_result', record);
+                  resultSteps.push({
+                    type: 'function_result',
+                    call_id: call.id,
+                    name: call.name,
+                    result: JSON.stringify(blockedPayload),
+                  });
+                  continue;
+                }
                 const projectedTotal = currentCart.total_price + dish.price * qty;
-                if (projectedTotal > sessionBudget) {
+                if (sessionBudget !== null && projectedTotal > sessionBudget) {
                   const blockedPayload = {
                     ok: false,
                     blocked: true,
@@ -872,10 +1019,53 @@ export function createAgentRouter(): express.Router {
             }
           }
 
-          // Server-side confirmation & session-budget gate for place_order
+          // Server-side safety, session-budget & confirmation gate for place_order
           if (call.name === 'place_order') {
+            const liveCart = await getCart(effectiveUser).catch(() => null);
+            if (liveCart && liveCart.items.length > 0) {
+              const { dishes, restaurants } = await getCollections();
+              const unsafeReasons: string[] = [];
+              for (const item of liveCart.items) {
+                const dish = await dishes.findOne({ id: item.dish_id });
+                if (!dish) continue;
+                const restaurant = (await restaurants.findOne({ id: dish.restaurant_id })) ?? undefined;
+                const safety = evaluateDishSafety(dish, restaurant, effectiveUser.profile);
+                if (!safety.is_safe) {
+                  unsafeReasons.push(`${item.dish_name}: ${safety.blocked_reasons.join(' ')}`);
+                }
+              }
+              if (unsafeReasons.length > 0) {
+                const blockedPayload = {
+                  ok: false,
+                  blocked: true,
+                  code: 'SESSION_SAFETY_BLOCKED',
+                  effective_diet: effectiveUser.profile.diet,
+                  effective_allergens: effectiveUser.profile.allergens,
+                  reasons: unsafeReasons,
+                  error: `Blocked in server code: cart contains item(s) violating your active diet/allergen rules — ${unsafeReasons.join(' | ')}`,
+                };
+                const record: AgentToolCallRecord = {
+                  id: call.id,
+                  name: call.name,
+                  arguments: callArgs,
+                  is_error: true,
+                  blocked: true,
+                  summary: blockedPayload.error,
+                  result: blockedPayload,
+                };
+                collectedToolCalls.push(record);
+                sendSse(res, 'tool_call', { id: call.id, name: call.name, arguments: callArgs, blocked: true });
+                sendSse(res, 'tool_result', record);
+                resultSteps.push({
+                  type: 'function_result',
+                  call_id: call.id,
+                  name: call.name,
+                  result: JSON.stringify(blockedPayload),
+                });
+                continue;
+              }
+            }
             if (sessionBudget !== null) {
-              const liveCart = await getCart(user).catch(() => null);
               if (liveCart && liveCart.total_price > sessionBudget) {
                 const blockedPayload = {
                   ok: false,
@@ -1062,7 +1252,7 @@ export function createAgentRouter(): express.Router {
       }
 
       if (!latestCart) {
-        latestCart = await getCart(user).catch(() => null);
+        latestCart = await getCart(effectiveUser).catch(() => null);
       }
 
       const assistantMsgView: AgentMessageView = {
@@ -1094,6 +1284,8 @@ export function createAgentRouter(): express.Router {
             messages: [...session.messages, userMsgView, assistantMsgView],
             pending_preview: pendingPreview,
             session_budget: sessionBudget,
+            session_diet: sessionDiet,
+            session_allergens: sessionAllergens,
             model_history: trimmedHistory,
             updated_at: new Date(),
           },
@@ -1104,6 +1296,8 @@ export function createAgentRouter(): express.Router {
         session_id: session.session_id,
         title: nextTitle,
         session_budget: sessionBudget,
+        session_diet: sessionDiet,
+        session_allergens: sessionAllergens,
         message: assistantMsgView,
         pending_preview: pendingPreview,
         cart: latestCart,

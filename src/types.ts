@@ -311,6 +311,8 @@ export interface AgentSessionDetail {
   messages: AgentMessageView[];
   pending_preview: AgentPendingPreview | null;
   session_budget: number | null;
+  session_diet: DietType | null;
+  session_allergens: string[];
   updated_at: string;
 }
 
