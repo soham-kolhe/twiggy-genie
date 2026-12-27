@@ -210,7 +210,7 @@ function toDishView(
   const safety = evaluateDishSafety(dish, restaurant, profile);
   const eta = estimateDeliveryEta(restaurant, dish.prep_minutes, profile);
   return {
-    ...dish,
+    ...(({ _id, ...rest }: any) => rest)(dish),
     restaurant_name: restaurant?.name ?? dish.restaurant_id,
     city: restaurant?.city ?? 'Unknown',
     cuisine: restaurant?.cuisine ?? 'Other',
