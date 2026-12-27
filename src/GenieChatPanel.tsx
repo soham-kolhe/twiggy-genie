@@ -462,10 +462,10 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
     typeof user.profile.lat === 'number' && typeof user.profile.lng === 'number';
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
+    <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-12 items-start">
       {/* Left: Streaming Genie Chat */}
-      <section className="lg:col-span-8 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+      <section className="min-w-0 lg:col-span-8 flex flex-col rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <Sparkles className="h-4 w-4 text-orange-700 shrink-0" />
             <div className="min-w-0">
@@ -476,7 +476,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {sessions.length > 0 && (
               <select
                 aria-label="Past chat sessions"
@@ -487,7 +487,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
                   else void selectSession(nextId);
                 }}
                 disabled={streaming}
-                className="max-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-orange-700"
+                className="min-w-0 max-w-full sm:max-w-[180px] rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-orange-700"
               >
                 <option value="">Current chat</option>
                 {sessions.map((s) => (
@@ -509,7 +509,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
         </div>
 
         {/* Messages */}
-        <div className="h-[520px] overflow-y-auto px-5 py-5 space-y-4 bg-slate-50/50">
+        <div className="h-[420px] sm:h-[520px] overflow-y-auto px-4 py-4 sm:px-5 sm:py-5 space-y-4 bg-slate-50/50">
           {messages.length === 0 && !streaming && (
             <div className="flex h-full flex-col items-center justify-center text-center px-4">
               <Sparkles className="h-7 w-7 text-orange-700/80" />
@@ -540,7 +540,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
               className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               <div
-                className={`max-w-[88%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
+                className={`min-w-0 max-w-full sm:max-w-[88%] rounded-xl px-4 py-3 text-sm leading-relaxed break-words ${
                   msg.role === 'user'
                     ? 'bg-slate-900 text-white'
                     : 'w-full border border-slate-200 bg-white text-slate-800'
@@ -562,7 +562,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
 
           {streaming && (
             <div className="flex justify-start">
-              <div className="w-full max-w-[88%] rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-800">
+              <div className="min-w-0 w-full sm:max-w-[88%] rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm leading-relaxed text-slate-800 break-words">
                 {streamText ? (
                   <div className="whitespace-pre-wrap">
                     {renderSafeFormattedText(streamText)}
@@ -654,7 +654,7 @@ export default function GenieChatPanel({ token, user }: GenieChatPanelProps) {
       </section>
 
       {/* Right: Live Cart Panel */}
-      <aside className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+      <aside className="min-w-0 lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShoppingBag className="h-4 w-4 text-slate-600" />

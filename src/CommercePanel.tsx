@@ -315,8 +315,8 @@ export default function CommercePanel({ token, user }: CommercePanelProps) {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-xl border border-slate-200 bg-white p-5">
+    <div className="min-w-0 overflow-x-hidden space-y-6">
+      <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">Active safety rules</h2>

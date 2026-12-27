@@ -428,8 +428,8 @@ export default function EvalPanel({ token }: EvalPanelProps) {
       : 0;
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-xl border border-slate-200 bg-white p-6">
+    <div className="min-w-0 space-y-6">
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
             <h2 className="text-base font-semibold text-slate-900">Evaluation runner</h2>
@@ -438,7 +438,7 @@ export default function EvalPanel({ token }: EvalPanelProps) {
               <span className="font-mono text-xs text-slate-800">scripts/eval.ts</span> rubric, and saves every result to MongoDB so runs can resume after pause or reload.
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void loadRuns(false)}
@@ -683,8 +683,8 @@ export default function EvalPanel({ token }: EvalPanelProps) {
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <section className="min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
               <h3 className="text-sm font-semibold text-slate-900">
                 Per-intent results ({activeRun.results.length})
               </h3>

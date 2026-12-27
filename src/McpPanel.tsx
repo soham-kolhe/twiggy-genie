@@ -134,20 +134,20 @@ export default function McpPanel({ token }: McpPanelProps) {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-xl border border-slate-200 bg-white p-6">
+    <div className="min-w-0 space-y-6">
+      <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-semibold text-slate-900">Remote MCP endpoint</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              <code className="font-mono text-xs text-slate-900">POST {window.location.origin}/mcp</code>
+            <p className="mt-1 text-sm text-slate-600 break-words">
+              <code className="break-all font-mono text-xs text-slate-900">POST {window.location.origin}/mcp</code>
               <span className="mx-2 text-slate-300">·</span>
               Streamable HTTP
               <span className="mx-2 text-slate-300">·</span>
               Per-user Bearer token
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void handleListTools()}
@@ -186,9 +186,9 @@ export default function McpPanel({ token }: McpPanelProps) {
             ))}
           </div>
 
-          <div className="lg:col-span-7 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs font-medium text-slate-700">
+          <div className="min-w-0 lg:col-span-7 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs font-medium text-slate-700 break-all">
                 tools/call → {selectedTool}
               </span>
               <button
@@ -208,7 +208,7 @@ export default function McpPanel({ token }: McpPanelProps) {
               className="w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900 outline-none focus:border-orange-700"
             />
             {responseText && (
-              <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs text-slate-100">
+              <pre className="max-h-80 overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs text-slate-100 whitespace-pre-wrap break-all">
                 {responseText}
               </pre>
             )}
@@ -271,13 +271,13 @@ export default function McpPanel({ token }: McpPanelProps) {
           <button
             type="button"
             onClick={() => void handleCreateEvalToken()}
-            className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 whitespace-nowrap"
+            className="col-span-2 sm:col-span-1 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 whitespace-nowrap"
           >
             Mint token
           </button>
         </div>
         {evalOutput && (
-          <pre className="overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs text-slate-100">
+          <pre className="overflow-auto rounded-lg border border-slate-200 bg-slate-900 p-3 font-mono text-xs text-slate-100 whitespace-pre-wrap break-all">
             {evalOutput}
           </pre>
         )}
