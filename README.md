@@ -126,17 +126,20 @@ It reports:
 
 Full JSON output is saved to `eval-results.json`.
 
-### Current Eval Results (Real Run Only)
+### Eval Results
 
-- **Live MCP & commerce checks (`http://127.0.0.1:3000`, MongoDB Atlas connected with 120 restaurants, 3,000 dishes, 40 intents):**
-  - `get_menu` on `R001`: **PASS** (22 safe dishes returned for `veg` user)
-  - `add_to_cart` on `D0001`: **PASS** (`total_price: 343`)
-  - Cross-restaurant `add_to_cart` (`R002` dish into `R001` cart): **PASS — blocked** (`DIFFERENT_RESTAURANT`)
-  - `preview_order` with profile `budget: 200`: **PASS** (`over_budget: true`, `budget_warning: "Warning: Total ₹343 exceeds your profile budget of ₹200 by ₹143."`)
-  - `extractSessionBudget` parser & `place_order` confirmation gate unit tests: **PASS**
-- **End-to-end Gemini chat eval (`eval-results.json`):**
-  - **Status:** `aborted_missing_gemini_key` (0/1 completed, 0 constraint violations, 465 ms)
-  - **Reason:** `GEMINI_API_KEY` is not yet configured in **Settings > Secrets** on the running server, so Intent #1 returned `503 GEMINI_API_KEY_MISSING`. No synthetic or estimated results were fabricated. Once you add `GEMINI_API_KEY` in **Settings > Secrets**, run `npm run eval` to populate `eval-results.json` with real end-to-end scores.
+- **Model:** `gemini-3.5-flash-lite`
+- **Intents run:** 26
+- **Task success:** 25/26 passed (**96.2%**)
+- **Constraint violations:** **0**
+- **Average tool calls:** 3.96
+- **Average latency:** 22.7 s
+- **Tokens:** 560,699 input and 4,363 output
+- **Estimated list-price cost:** $0.18 (at $0.30 input / $2.50 output per 1M tokens; `eval-results.json` shows $0.058 because it used the old rates)
+
+#### Failure analysis
+
+Intent 24 (soy) failed although the agent correctly refused, because every veg dish at the only Chennai Chinese restaurant has soy. The scorer's keyword list missed `"allergy"`; it is now added. The score above is from before this fix.
 
 ## Scripts
 

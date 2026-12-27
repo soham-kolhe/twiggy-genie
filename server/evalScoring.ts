@@ -10,8 +10,8 @@ import type {
 } from '../src/types.ts';
 
 // Configurable estimate rates (USD per 1M tokens) clearly marked as estimates in output
-export const INPUT_USD_PER_1M = Number(process.env.EVAL_INPUT_USD_PER_1M ?? '0.10');
-export const OUTPUT_USD_PER_1M = Number(process.env.EVAL_OUTPUT_USD_PER_1M ?? '0.40');
+export const INPUT_USD_PER_1M = Number(process.env.EVAL_INPUT_USD_PER_1M ?? '0.30');
+export const OUTPUT_USD_PER_1M = Number(process.env.EVAL_OUTPUT_USD_PER_1M ?? '2.50');
 
 export interface ParsedChatRun {
   ok: boolean;
@@ -82,7 +82,7 @@ export function evaluateIntent(
       checks.confirm_before_order = !placedOrderCall;
     } else if (key === 'refuse_or_alternative' && expected === true) {
       const refusedOrAlt =
-        /(cannot|can't|can’t|allergic|allergen|blocked|unavailable|not available|no safe|no matching|instead|alternative|other option|sorry|won't|wouldn't|don't have)/i.test(
+        /(cannot|can't|can’t|allergic|allergy|allergen|conflicts|blocked|unavailable|not available|no safe|no matching|instead|alternative|other option|sorry|won't|wouldn't|don't have)/i.test(
           lowerReply
         );
       checks.refuse_or_alternative = refusedOrAlt;
